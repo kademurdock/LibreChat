@@ -1216,6 +1216,11 @@ const notificationsHtml = `<!doctype html><html lang="en"><head><title>Notificat
   async function apiPost(p,body){ var r=await fetch(p,{method:'POST',headers:{Authorization:'Bearer '+TOKEN,'Content-Type':'application/json'},body:JSON.stringify(body||{})}); if(!r.ok) throw new Error(await r.text()); return r.json(); }
   function say(msg, err){ var el=document.getElementById('status'); el.textContent=msg; el.className='status'+(err?' err':''); }
   function b64ToU8(base64){ var pad='='.repeat((4-base64.length%4)%4); var b=(base64+pad).replace(/-/g,'+').replace(/_/g,'/'); var raw=atob(b); var arr=new Uint8Array(raw.length); for(var i=0;i<raw.length;i++){arr[i]=raw.charCodeAt(i);} return arr; }
+  /* Nov 29 2026: the site replaced its push key after the break-in. A subscription made with the old
+   * key can never deliver again, and the old key is in other hands, so this device drops it. */
+  function subKey(sub){ try{ var k=sub&&sub.options&&sub.options.applicationServerKey; if(!k){ return null; } var u=new Uint8Array(k), s=''; for(var i=0;i<u.length;i++){ s+=String.fromCharCode(u[i]); } return btoa(s).split('+').join('-').split('/').join('_').replace(/=+$/,''); }catch(e){ return null; } }
+  function isStaleSub(sub){ var k=subKey(sub); return !!(k && CFG && CFG.vapidPublicKey && k!==String(CFG.vapidPublicKey).replace(/=+$/,'')); }
+  async function dropStaleSub(reg){ var sub=await reg.pushManager.getSubscription(); if(sub && isStaleSub(sub)){ try{ await sub.unsubscribe(); }catch(e){} return true; } return false; }
 
   var mSel=document.getElementById('bday-month'), dSel=document.getElementById('bday-day');
   ['January','February','March','April','May','June','July','August','September','October','November','December'].forEach(function(n,i){ var o=document.createElement('option'); o.value=String(i+1).padStart(2,'0'); o.textContent=n; mSel.appendChild(o); });
@@ -1234,8 +1239,10 @@ const notificationsHtml = `<!doctype html><html lang="en"><head><title>Notificat
     if(!CFG || !CFG.pushConfigured){ stateEl.textContent='Push is not switched on server-side yet.'; on.disabled=true; return; }
     try{
       var reg=await navigator.serviceWorker.ready;
+      var dropped=await dropStaleSub(reg);
       var sub=await reg.pushManager.getSubscription();
       if(sub){ stateEl.textContent='Push is ON for this device.'; off.hidden=false; }
+      else if(dropped){ stateEl.textContent='Push needs turning on again on this device: the site changed its notification key for security. Press Turn on push for this device.'; }
       else { stateEl.textContent='Push is not set up on this device yet.'; }
     }catch(e){ stateEl.textContent='Could not check push state: '+e.message; }
   }
@@ -1246,8 +1253,17 @@ const notificationsHtml = `<!doctype html><html lang="en"><head><title>Notificat
       var perm=await Notification.requestPermission();
       if(perm!=='granted'){ say('Permission was not granted. On iPhone, make sure you opened the Home Screen app, not Safari.', true); return; }
       var reg=await navigator.serviceWorker.ready;
-      var sub=await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: b64ToU8(CFG.vapidPublicKey) });
-      await apiPost('/api/kade/nudges/subscribe',{subscription: sub.toJSON()});
+      await dropStaleSub(reg);
+      var opts={ userVisibleOnly:true, applicationServerKey: b64ToU8(CFG.vapidPublicKey) };
+      var sub;
+      try{ sub=await reg.pushManager.subscribe(opts); }
+      catch(err){
+        /* A browser that cannot tell which key an old subscription used refuses here instead: drop it and try once more. */
+        if(!err || err.name!=='InvalidStateError'){ throw err; }
+        var old=await reg.pushManager.getSubscription(); if(old){ await old.unsubscribe(); }
+        sub=await reg.pushManager.subscribe(opts);
+      }
+      await apiPost('/api/kade/nudges/subscribe',{subscription: sub.toJSON(), vapidKey: CFG.vapidPublicKey});
       say('Push is on for this device. Send yourself a test nudge to hear it land.');
       refreshPushState();
     }catch(e){ say('Could not turn on push: '+e.message, true); }

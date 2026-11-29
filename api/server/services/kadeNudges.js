@@ -39,6 +39,27 @@ function isPushConfigured() {
   return pushConfigured;
 }
 
+/* Nov 29 2026, after the break-in: the web-push key pair was replaced. A browser subscription only
+ * works with the server key it was made with, so each row keeps that key (vapidKey). Rows made
+ * with another key, or before rows kept one, can never deliver again: sending skips them, and
+ * pruneStalePushSubs (once, shortly after boot) removes them. */
+function currentVapidKey() {
+  return String(process.env.KADE_VAPID_PUBLIC_KEY || '').trim();
+}
+
+async function pruneStalePushSubs() {
+  const key = currentVapidKey();
+  if (!pushConfigured || !key) {
+    return 0;
+  }
+  const r = await KadePushSub.deleteMany({ vapidKey: { $ne: key } });
+  const n = (r && r.deletedCount) || 0;
+  if (n) {
+    logger.info(`[kadeNudges] removed ${n} push subscription(s) made with an older server key`);
+  }
+  return n;
+}
+
 // Keep review/demo seats isolated even when a browser or phone registers them.
 // The bridge enforces the same list at its native push dispatcher.
 function isTestUser(userId) {
@@ -99,7 +120,7 @@ async function sendPushToUser(userId, { title, body, url }) {
   if (!pushConfigured) {
     return 0;
   }
-  const subs = await KadePushSub.find({ userId }).lean();
+  const subs = await KadePushSub.find({ userId, vapidKey: currentVapidKey() }).lean();
   let delivered = 0;
   for (const sub of subs) {
     try {
@@ -512,9 +533,20 @@ function startDueTimeReporter() {
   logger.info(`[kadeNudges] Due-time reporter started — every ${Math.round(intervalMs / 1000)}s (App Sleeping phase 2)`);
 }
 
+if (pushConfigured && process.env.NODE_ENV !== 'test') {
+  const cleanup = setTimeout(() => {
+    pruneStalePushSubs().catch((e) => logger.warn('[kadeNudges] stale push cleanup failed:', e.message));
+  }, 30 * 1000);
+  if (cleanup.unref) {
+    cleanup.unref();
+  }
+}
+
 module.exports = {
   isTestUser,
   isPushConfigured,
+  currentVapidKey,
+  pruneStalePushSubs,
   deliverNudge,
   sendPushToUser,
   queueChatNudge,

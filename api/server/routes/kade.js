@@ -2183,13 +2183,27 @@ router.post('/nudges/prefs', requireJwtAuth, async (req, res) => {
 
 router.post('/nudges/subscribe', requireJwtAuth, async (req, res) => {
   try {
-    const { subscription } = req.body || {};
+    const { subscription, vapidKey } = req.body || {};
     if (!subscription || typeof subscription.endpoint !== 'string') {
       return res.status(400).json({ error: 'subscription object with endpoint required' });
     }
+    /* Nov 29 2026: the row keeps the server key it was made with (kadeNudges currentVapidKey).
+     * A page opened before a key change subscribes with the old key, which can never deliver. */
+    const current = String(process.env.KADE_VAPID_PUBLIC_KEY || '').trim();
+    if (typeof vapidKey === 'string' && vapidKey.trim() && vapidKey.trim() !== current) {
+      return res.status(409).json({
+        error: 'The notification key changed since this page opened. Reload the page, then turn push on again.',
+      });
+    }
     await KadePushSub.findOneAndUpdate(
       { userId: req.user.id, endpoint: subscription.endpoint },
-      { $set: { subscription, userAgent: String(req.headers['user-agent'] || '').slice(0, 200) } },
+      {
+        $set: {
+          subscription,
+          vapidKey: current,
+          userAgent: String(req.headers['user-agent'] || '').slice(0, 200),
+        },
+      },
       { upsert: true },
     );
     res.json({ ok: true });

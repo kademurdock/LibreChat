@@ -19,6 +19,9 @@ const pushSubSchema = new mongoose.Schema(
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
     endpoint: { type: String, required: true },
     subscription: { type: mongoose.Schema.Types.Mixed, required: true },
+    /** Nov 29 2026: the server's public push key this subscription was made with. A browser
+     * subscription only works with that key, so rows made with another one are stale. */
+    vapidKey: { type: String, default: '' },
     userAgent: { type: String },
   },
   { timestamps: true },
