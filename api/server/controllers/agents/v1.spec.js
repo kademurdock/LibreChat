@@ -45,6 +45,11 @@ jest.mock('~/server/services/PermissionService', () => ({
   getResourcePermissionsMap: jest.fn().mockResolvedValue(new Map()),
   grantPermission: jest.fn(),
   hasPublicPermission: jest.fn().mockResolvedValue(false),
+  checkPermission: jest.fn().mockResolvedValue(false),
+}));
+
+jest.mock('~/server/middleware/roles/capabilities', () => ({
+  hasCapability: jest.fn().mockResolvedValue(false),
 }));
 
 jest.mock('~/models', () => {
@@ -83,7 +88,9 @@ const {
   findAccessibleResources,
   findPubliclyAccessibleResources,
   getResourcePermissionsMap,
+  checkPermission,
 } = require('~/server/services/PermissionService');
+const { hasCapability } = require('~/server/middleware/roles/capabilities');
 
 const { refreshS3Url } = require('@librechat/api');
 
@@ -509,6 +516,167 @@ describe('Agent Controllers - Mass Assignment Protection', () => {
       expect(response.model_parameters).toEqual({ useResponsesApi: true });
       expect(response.model_parameters.temperature).toBeUndefined();
       expect(response.model_parameters.apiKey).toBeUndefined();
+    });
+
+    /* Kade, Nov 28 2026: GET /api/agents/:id handed Express's `next` to getAgent as
+     * `expandProperties`, so every VIEW-only reader got the whole agent. A seat account
+     * downloaded about 25 characters' instructions and saved versions that way. */
+    describe('VIEW-only readers never get the private parts', () => {
+      const PRIVATE_BITS = [
+        'PRIVATE persona',
+        'older PRIVATE persona',
+        'file-private-1',
+        'sk-private-key',
+        'api---example---com',
+        'kade_media',
+        'lookup_mcp_kade',
+      ];
+
+      const makeCharacter = () =>
+        Agent.create({
+          id: `agent_${uuidv4()}`,
+          name: 'Family Character',
+          description: 'Talks with the family',
+          instructions: 'PRIVATE persona: the family dog is called Biscuit',
+          provider: 'openrouter',
+          model: 'some/model',
+          author: new mongoose.Types.ObjectId(),
+          tools: [
+            'file_search',
+            'execute_code',
+            'kade_media',
+            'lookup_mcp_kade',
+            'getWeather_action_api---example---com',
+          ],
+          actions: ['api---example---com_action_abc123'],
+          tool_resources: { file_search: { file_ids: ['file-private-1'] } },
+          tool_kwargs: [{ token: 'sk-private-key' }],
+          agent_ids: ['agent_helper'],
+          edges: [{ from: 'agent_a', to: 'agent_b', edgeType: 'handoff' }],
+          conversation_starters: ['Tell me a story'],
+          category: 'friends',
+          artifacts: 'default',
+          model_parameters: {
+            useResponsesApi: false,
+            maxContextTokens: 64000,
+            temperature: 0.4,
+            apiKey: 'sk-private-key',
+          },
+          tts: { voiceId: 'Voice 65', speakingRate: 1.1 },
+          versions: [
+            { name: 'Family Character', instructions: 'older PRIVATE persona' },
+            { name: 'Family Character', instructions: 'PRIVATE persona' },
+          ],
+        });
+
+      const expectViewerAnswer = (response, agent) => {
+        expect(response.instructions).toBeUndefined();
+        expect(response.versions).toBeUndefined();
+        expect(response.actions).toBeUndefined();
+        expect(response.tool_resources).toBeUndefined();
+        expect(response.tool_kwargs).toBeUndefined();
+        expect(response.agent_ids).toBeUndefined();
+        expect(response.edges).toBeUndefined();
+        expect(response.artifacts).toBeUndefined();
+        expect(response.author).toBeUndefined();
+        for (const bit of PRIVATE_BITS) {
+          expect(JSON.stringify(response)).not.toContain(bit);
+        }
+        // What the family's voices, faces, favorites and file choices read.
+        expect(response).toEqual(
+          expect.objectContaining({
+            id: agent.id,
+            name: 'Family Character',
+            description: 'Talks with the family',
+            provider: 'openrouter',
+            model: 'some/model',
+            tools: ['file_search', 'execute_code'],
+            model_parameters: { useResponsesApi: false, maxContextTokens: 64000 },
+            tts: { voiceId: 'Voice 65', speakingRate: 1.1 },
+            conversation_starters: ['Tell me a story'],
+            category: 'friends',
+            version: 2,
+          }),
+        );
+      };
+
+      test('a VIEW-only reader gets no instructions or versions', async () => {
+        const agent = await makeCharacter();
+        mockReq.params = { id: agent.id };
+
+        await getAgentHandler(mockReq, mockRes);
+
+        expect(mockRes.status).toHaveBeenCalledWith(200);
+        expectViewerAnswer(mockRes.json.mock.calls[0][0], agent);
+        expect(checkPermission).toHaveBeenCalledWith(
+          expect.objectContaining({
+            userId: mockReq.user.id,
+            resourceType: ResourceType.AGENT,
+            resourceId: agent._id,
+            requiredPermission: PermissionBits.EDIT,
+          }),
+        );
+      });
+
+      test("Express's next as the third argument no longer expands the agent", async () => {
+        const agent = await makeCharacter();
+        mockReq.params = { id: agent.id };
+
+        await getAgentHandler(mockReq, mockRes, jest.fn());
+
+        expect(mockRes.status).toHaveBeenCalledWith(200);
+        expectViewerAnswer(mockRes.json.mock.calls[0][0], agent);
+      });
+
+      test('a reader with an EDIT grant still gets the whole record', async () => {
+        const agent = await makeCharacter();
+        mockReq.params = { id: agent.id };
+        checkPermission.mockResolvedValueOnce(true);
+
+        await getAgentHandler(mockReq, mockRes, false);
+
+        const response = mockRes.json.mock.calls[0][0];
+        expect(response.instructions).toBe('PRIVATE persona: the family dog is called Biscuit');
+        expect(response.versions).toHaveLength(2);
+        expect(response.tools).toHaveLength(5);
+      });
+
+      test('the agent-managing capability (admins) still gets the whole record', async () => {
+        const agent = await makeCharacter();
+        mockReq.params = { id: agent.id };
+        hasCapability.mockResolvedValueOnce(true);
+
+        await getAgentHandler(mockReq, mockRes, false);
+
+        const response = mockRes.json.mock.calls[0][0];
+        expect(response.instructions).toBe('PRIVATE persona: the family dog is called Biscuit');
+        expect(response.versions).toHaveLength(2);
+        expect(checkPermission).not.toHaveBeenCalled();
+      });
+
+      test('a failing permission check answers as a viewer', async () => {
+        const agent = await makeCharacter();
+        mockReq.params = { id: agent.id };
+        hasCapability.mockRejectedValueOnce(new Error('roles unavailable'));
+        checkPermission.mockRejectedValueOnce(new Error('acl unavailable'));
+
+        await getAgentHandler(mockReq, mockRes, false);
+
+        expect(mockRes.status).toHaveBeenCalledWith(200);
+        expectViewerAnswer(mockRes.json.mock.calls[0][0], agent);
+      });
+
+      test('the EDIT-gated expanded route keeps the whole record', async () => {
+        const agent = await makeCharacter();
+        mockReq.params = { id: agent.id };
+
+        await getAgentHandler(mockReq, mockRes, true);
+
+        const response = mockRes.json.mock.calls[0][0];
+        expect(response.instructions).toBe('PRIVATE persona: the family dog is called Biscuit');
+        expect(response.versions).toHaveLength(2);
+        expect(checkPermission).not.toHaveBeenCalled();
+      });
     });
   });
 

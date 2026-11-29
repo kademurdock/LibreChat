@@ -50,10 +50,17 @@ router.post('/', checkAgentCreate, v1.createAgent);
 
 /**
  * Retrieves basic agent information (VIEW permission required).
- * Returns safe, non-sensitive agent data for viewing purposes.
+ * Returns safe, non-sensitive agent data for viewing purposes; a reader who may
+ * edit the agent gets the whole record, exactly as `/:id/expanded` gives it.
  * @route GET /agents/:id
  * @param {string} req.params.id - Agent identifier.
  * @returns {Agent} 200 - Basic agent info - application/json
+ *
+ * Kade, Nov 28 2026: never hand `v1.getAgent` to Express bare. Express calls a
+ * handler with `next` as its third argument, which is getAgent's
+ * `expandProperties`, so every VIEW read used to come back as the whole agent
+ * (instructions, actions, files, every saved version). A seat account used
+ * this during the Nov 26-29 break-in to download about 25 characters.
  */
 router.get(
   '/:id',
@@ -62,7 +69,7 @@ router.get(
     requiredPermission: PermissionBits.VIEW,
     resourceIdParam: 'id',
   }),
-  v1.getAgent,
+  (req, res) => v1.getAgent(req, res, false),
 );
 
 /**

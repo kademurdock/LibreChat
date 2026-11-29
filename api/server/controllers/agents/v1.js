@@ -2,7 +2,8 @@ const { z } = require('zod');
 const fs = require('fs').promises;
 const { nanoid } = require('nanoid');
 const { atticIds } = require('~/server/services/kadeAgentAttic');
-const { logger } = require('@librechat/data-schemas');
+const { logger, ResourceCapabilityMap } = require('@librechat/data-schemas');
+const { hasCapability } = require('~/server/middleware/roles/capabilities');
 const {
   refreshS3Url,
   generateConversationStarters,
@@ -38,6 +39,7 @@ const {
   getResourcePermissionsMap,
   findAccessibleResources,
   hasPublicPermission,
+  checkPermission,
   grantPermission,
 } = require('~/server/services/PermissionService');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
@@ -63,8 +65,60 @@ const systemTools = {
 const MAX_SEARCH_LEN = 100;
 const escapeRegex = (str = '') => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const getSafeModelParameters = (modelParameters) => {
-  const { useResponsesApi } = modelParameters ?? {};
-  return typeof useResponsesApi === 'boolean' ? { useResponsesApi } : {};
+  const { useResponsesApi, maxContextTokens } = modelParameters ?? {};
+  const safe = {};
+  if (typeof useResponsesApi === 'boolean') {
+    safe.useResponsesApi = useResponsesApi;
+  }
+  /* Kade, Nov 28 2026: the chat's context meter (useTokenLimits) reads this number. */
+  const contextTokens = Number(maxContextTokens);
+  if (maxContextTokens != null && maxContextTokens !== '' && Number.isFinite(contextTokens)) {
+    safe.maxContextTokens = contextTokens;
+  }
+  return safe;
+};
+
+/**
+ * Kade, Nov 28 2026: the tools a VIEW-only reader sees. Their client only checks the
+ * built-in ones (file search and code switch on upload choices, AttachFileMenu and the
+ * drop helper). Custom, MCP and action tool names stay out: they map the agent's
+ * private setup (action names carry the action's domain).
+ */
+const getViewerTools = (tools) =>
+  Array.isArray(tools)
+    ? tools.filter((tool) => typeof tool === 'string' && systemTools[tool] === true)
+    : [];
+
+/**
+ * Kade, Nov 28 2026: may this reader edit the agent? The same test the `/:id/expanded`
+ * route's middleware makes (canAccessResource): the agent-managing capability, which
+ * admins hold, or an EDIT grant. A reader who passes it can already fetch the whole
+ * record there, so `/:id` gives it to them too; the builder, the version panel and the
+ * voice proxy's persona edits all read `/:id` as an editor. Fails closed.
+ */
+const readerCanEditAgent = async (req, agent) => {
+  try {
+    const capability = ResourceCapabilityMap[ResourceType.AGENT];
+    if (capability != null && (await hasCapability(req.user, capability))) {
+      return true;
+    }
+  } catch (error) {
+    logger.warn('[/Agents/:id] Capability check failed, answering as a viewer', error);
+  }
+  try {
+    return (
+      (await checkPermission({
+        userId: req.user.id,
+        role: req.user.role,
+        resourceType: ResourceType.AGENT,
+        resourceId: agent._id,
+        requiredPermission: PermissionBits.EDIT,
+      })) === true
+    );
+  } catch (error) {
+    logger.warn('[/Agents/:id] Edit check failed, answering as a viewer', error);
+    return false;
+  }
 };
 const hasEditBit = (permission) => (permission & PermissionBits.EDIT) === PermissionBits.EDIT;
 
@@ -547,7 +601,13 @@ const getAgentHandler = async (req, res, expandProperties = false) => {
       delete agent.author;
     }
 
-    if (!expandProperties) {
+    /* Kade, Nov 28 2026: only a literal `true` (the EDIT-gated `/:id/expanded` route)
+     * expands. Express's `next` once arrived here as a truthy third argument. Otherwise
+     * a reader who may edit the agent gets the whole record, and everyone else the
+     * viewer's answer below: never instructions, versions, actions, files or secrets. */
+    const fullRecord = expandProperties === true || (await readerCanEditAgent(req, agent));
+
+    if (!fullRecord) {
       // VIEW permission: Basic agent info only
       return res.status(200).json({
         _id: agent._id,
@@ -559,6 +619,13 @@ const getAgentHandler = async (req, res, expandProperties = false) => {
         provider: agent.provider,
         model: agent.model,
         model_parameters: getSafeModelParameters(agent.model_parameters),
+        // Kade, Nov 28 2026: built-in tool names only (file and code upload choices).
+        tools: getViewerTools(agent.tools),
+        // The agents list already shows viewers these two.
+        conversation_starters: Array.isArray(agent.conversation_starters)
+          ? agent.conversation_starters.filter((starter) => typeof starter === 'string')
+          : [],
+        category: agent.category,
         // Kade (D1/D2): the agent's default TTS voice must be visible to any
         // viewer so their client can speak this agent with its intended voice.
         tts: agent.tts,
