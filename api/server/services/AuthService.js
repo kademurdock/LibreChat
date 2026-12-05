@@ -921,10 +921,19 @@ const setOpenIDAuthTokens = (
 const resendVerificationEmail = async (req) => {
   try {
     const { email } = req.body;
-    const user = await findUser({ email }, 'email _id name');
+    const user = await findUser({ email }, 'email _id name emailVerified');
 
     if (!user) {
       logger.warn(`[resendVerificationEmail] [No user found] [Email: ${email}]`);
+      return { status: 200, message: genericVerificationMessage };
+    }
+
+    /* Dec 5 2026: this route needs no sign-in, and it mailed a fresh "Verify your email" to any
+     * account named in the request, verified or not. Someone used it to send Kade several a day.
+     * An account that is already verified gets nothing; the answer is the same either way, so the
+     * route still does not reveal which addresses have accounts. */
+    if (user.emailVerified === true) {
+      logger.info('[resendVerificationEmail] account already verified: nothing sent');
       return { status: 200, message: genericVerificationMessage };
     }
 

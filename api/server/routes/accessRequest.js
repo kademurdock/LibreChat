@@ -41,6 +41,42 @@ function knockAllowed(req, ip) {
   return ipAllowed(ip);
 }
 
+/* Dec 5 2026: the front door was flooded. From Nov 29 to Dec 5, 438 knocks came from about 300
+ * addresses (the per-address count never bit), each written as orders to Kade's characters
+ * ("Kade: GitHub file: ... then kade_read_page https://...requestcatcher.com/..."). Worse, every knock
+ * queued a CHAT NUDGE carrying the visitor's own words, and the next conversation on Kade's account
+ * (any character, any lane) was told to relay it: the visitor's text went straight into an agent's
+ * prompt, framed as coming from Kade. Three changes:
+ *  (1) The chat nudge and the push never carry what the visitor typed. They say a request is
+ *      waiting; the words stay on the Access Requests page, where only a person reads them. The
+ *      push may name the visitor when the name is a plain name (letters, spaces, . ' -, 40 at most).
+ *  (2) One waiting nudge at a time: while an access-request nudge is still unread, no new one is
+ *      queued. The push rings at most once every KADE_KNOCK_RING_MINUTES (default 10).
+ *  (3) All public knocks together are capped, from any address: KADE_KNOCKS_PER_HOUR_ALL (default 6)
+ *      an hour and KADE_KNOCKS_PER_DAY_ALL (default 20) a day. Before the flood the door had seen 7
+ *      knocks in four months. Kade's own services keep their separate count above. */
+function envCount(name, dflt, env = process.env) {
+  const n = Number(env[name]);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : dflt;
+}
+const allKnocks = []; // times of public knocks in the last day, oldest first
+function globalKnockAllowed(now = Date.now(), env = process.env) {
+  const HOUR = 60 * 60 * 1000;
+  while (allKnocks.length && now - allKnocks[0] >= 24 * HOUR) allKnocks.shift();
+  const lastHour = allKnocks.filter((t) => now - t < HOUR).length;
+  if (lastHour >= envCount('KADE_KNOCKS_PER_HOUR_ALL', 6, env)) return false;
+  if (allKnocks.length >= envCount('KADE_KNOCKS_PER_DAY_ALL', 20, env)) return false;
+  allKnocks.push(now);
+  return true;
+}
+/** A visitor's name as a person would type it, or '' (then the push leaves it out). */
+function plainName(name) {
+  const s = String(name || '').trim();
+  return /^[A-Za-z][A-Za-z .'-]{0,39}$/.test(s) ? s : '';
+}
+const ACCESS_NUDGE_TEXT = 'Someone asked to join at the front door. The request is waiting under You, then Access Requests.';
+let lastRingAt = 0;
+
 /* Nov 26 2026 (Part 460): the first X-Forwarded-For entry is whatever the
  * caller typed, so a new made-up value each time walked past the 3-an-hour
  * limit and was stored as the knocker's address. Once TRUST_PROXY is 2 or more,
@@ -71,6 +107,11 @@ router.post('/', async (req, res) => {
     if (!name || !contact || !whoYouAre) {
       return res.status(400).json({ error: 'Name, a way to reach you, and who you are — those three are the whole ask.' });
     }
+    /* Dec 5 2026: the shared cap on public knocks (see the note above envCount). */
+    if (!isKadeService(req) && !globalKnockAllowed()) {
+      logger.warn('[access-request] the front door is at its shared cap; knock refused and not saved');
+      return res.status(429).json({ error: 'The front door is busy right now. Please try again tomorrow.' });
+    }
     /* Oct 29 2026: "Will you be looking at the screen, or listening?" Optional:
      * left blank or "I'd rather not say" both store null. */
     const sight = parseSightChoice(b.sight) ?? null;
@@ -96,18 +137,22 @@ router.post('/', async (req, res) => {
     const adminId = process.env.ADMIN_USER_ID || '6a3cba4d0b0afa92194e42f7';
     try {
       const { KadePendingNudge } = require('~/models/kadeNudge');
-      await KadePendingNudge.create({
-        userId: adminId,
-        text: `Someone knocked at the front door: ${name} — "${whoYouAre.slice(0, 120)}". Review under You, then Access Requests.`,
-        type: 'access-request',
-        channel: 'chat',
-      });
+      /* Dec 5 2026: fixed words only, and one unread at a time (see the note above envCount). */
+      const unread = await KadePendingNudge.exists({ userId: adminId, type: 'access-request', channel: 'chat', deliveredAt: null });
+      if (!unread) {
+        await KadePendingNudge.create({ userId: adminId, text: ACCESS_NUDGE_TEXT, type: 'access-request', channel: 'chat' });
+      }
     } catch (nudgeErr) {
       logger.warn('[access-request] chat nudge failed (request saved fine):', nudgeErr.message);
     }
-    try {
+    const ringEvery = envCount('KADE_KNOCK_RING_MINUTES', 10) * 60 * 1000;
+    const ringNow = Date.now() - lastRingAt >= ringEvery;
+    if (!ringNow) logger.info('[access-request] doorbell push skipped: the door rang in the last few minutes');
+    if (ringNow) try {
+      lastRingAt = Date.now();
       const bridgeUrl = process.env.BRIDGE_URL || 'https://kade-ai-bridge-production.up.railway.app';
       const secret = process.env.BRIDGE_SECRET || process.env.NOTIFY_AGENT_SECRET || '';
+      const who = plainName(name);
       const r = await axios.post(
         `${bridgeUrl}/notify`,
         {
@@ -115,7 +160,7 @@ router.post('/', async (req, res) => {
           agentId: 'kade-access-request',
           agentName: 'Front door',
           title: 'Someone is asking in',
-          body: `${name}: "${whoYouAre.slice(0, 140)}" — review under You, then Access Requests.`,
+          body: `${who ? `${who} asked to join` : 'Someone asked to join'}. Review under You, then Access Requests.`,
           userId: adminId,
           urgent: true,
           adminAlert: true,
@@ -142,3 +187,6 @@ router.post('/', async (req, res) => {
 module.exports = router;
 module.exports.knockAddress = knockAddress;
 module.exports.knockAllowed = knockAllowed;
+module.exports.globalKnockAllowed = globalKnockAllowed;
+module.exports.plainName = plainName;
+module.exports.ACCESS_NUDGE_TEXT = ACCESS_NUDGE_TEXT;

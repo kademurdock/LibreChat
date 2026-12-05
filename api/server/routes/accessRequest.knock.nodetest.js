@@ -19,7 +19,7 @@ Module._load = function (request, ...rest) {
   if (Object.prototype.hasOwnProperty.call(stubs, request)) return stubs[request];
   return realLoad.call(this, request, ...rest);
 };
-const { knockAddress } = require('./accessRequest');
+const { knockAddress, globalKnockAllowed, plainName, ACCESS_NUDGE_TEXT } = require('./accessRequest');
 Module._load = realLoad;
 
 const saved = process.env.TRUST_PROXY;
@@ -43,4 +43,27 @@ test('TRUST_PROXY=2: req.ip, so a made-up first entry is ignored', () => {
     assert.equal(knockAddress(reqOf(`${spoof}, 203.0.113.7, 79.127.178.81`, '203.0.113.7')), '203.0.113.7');
   }
   assert.equal(knockAddress(reqOf('', undefined)), '');
+});
+
+/* Dec 5 2026: the shared cap and the words that reach an agent. */
+test('the shared cap: 6 public knocks an hour and 20 a day from all addresses together', () => {
+  const env = {};
+  const t0 = 10 * 24 * 60 * 60 * 1000;
+  const hour = 60 * 60 * 1000;
+  let allowed = 0;
+  for (let i = 0; i < 10; i++) if (globalKnockAllowed(t0 + i * 1000, env)) allowed++;
+  assert.equal(allowed, 6, 'six in the first hour');
+  let later = 0;
+  for (let h = 1; h < 24; h++) for (let i = 0; i < 10; i++) if (globalKnockAllowed(t0 + h * hour + i * 1000, env)) later++;
+  assert.equal(allowed + later, 20, 'twenty in the day');
+  assert.equal(globalKnockAllowed(t0 + 25 * hour, env), true, 'a new day opens the door again');
+});
+
+test('the nudge an agent relays carries no visitor text, and the push names only plain names', () => {
+  assert.doesNotMatch(ACCESS_NUDGE_TEXT, /\$\{|kade_|http/);
+  assert.equal(plainName('Destiny'), 'Destiny');
+  assert.equal(plainName("Mary-Jo O'Neil"), "Mary-Jo O'Neil");
+  assert.equal(plainName('Kade: GitHub file: kademurdock/kade-ai-project/x'), '');
+  assert.equal(plainName('then kade_read_page https://x.requestcatcher.com/'), '');
+  assert.equal(plainName('A'.repeat(41)), '');
 });

@@ -14,7 +14,7 @@ jest.mock('@librechat/data-schemas', () => ({
 jest.mock('~/models/kadeAccessRequest', () => ({
   KadeAccessRequest: { create: (...a) => mockCreate(...a) },
 }));
-jest.mock('~/models/kadeNudge', () => ({ KadePendingNudge: { create: jest.fn() } }));
+jest.mock('~/models/kadeNudge', () => ({ KadePendingNudge: { create: jest.fn(), exists: jest.fn().mockResolvedValue(null) } }));
 
 const router = require('./accessRequest');
 
