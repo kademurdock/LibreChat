@@ -142,8 +142,8 @@ const MORE = [
  * and the second Spotter tile left this shelf on Oct 29 2026. Skills and
  * Projects (nobody has used either) moved into a closed Power tools group. */
 const WEB_ONLY = [
-  { id: 'you', href: '/you', title: 'You', spoken: 'You: notifications, logbook, morning brief, your data', icon: '👤',
-    hint: 'Notifications and reminders, your logbook, the morning brief, the pronunciation dictionary, and a download of everything that is yours.' },
+  { id: 'you', href: '/you', title: 'You', spoken: 'You: change your password, notifications, logbook, morning brief, your data', icon: '👤',
+    hint: 'Change your password, notifications and reminders, your logbook, the morning brief, the pronunciation dictionary, and a download of everything that is yours.' },
   { id: 'memories', href: '/memories', title: 'Memories', spoken: 'Memories', icon: '🧠',
     hint: 'The cards your characters keep about you. Read, edit, or delete any of them.' },
   { id: 'files', href: '/files', title: 'Files', spoken: 'Files', icon: '📎',

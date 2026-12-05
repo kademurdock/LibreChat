@@ -1789,6 +1789,7 @@ const youHtml = `<!doctype html><html lang="en"><head><title>You — Kade-AI</ti
 <h1>You</h1>
 <p class="muted">Your account and settings.</p>
 <nav class="hublist" aria-label="Your account">
+  <a class="hubitem" href="/change-password"><span class="hicon" aria-hidden="true">🔑</span><span><strong>Change Your Password</strong><small>Pick a new password for signing in on the website and in the app</small></span></a>
   <a class="hubitem" href="/feed-the-server"><span class="hicon" aria-hidden="true">💳</span><span><strong>Donate &mdash; Feed the Server</strong><small>See your usage and balance, and chip in to keep this running</small></span></a>
   <a class="hubitem" href="/notifications"><span class="hicon" aria-hidden="true">🔔</span><span><strong>Notifications &amp; Reminders</strong><small>Birthday nudges and reminders — in chat, push, or by phone</small></span></a>
   <a class="hubitem" href="/pronunciation-dictionary"><span class="hicon" aria-hidden="true">🗣️</span><span><strong>Pronunciation Dictionary</strong><small>Teach Kade-AI how to say names or words you use</small></span></a>
@@ -4796,7 +4797,163 @@ const worldHtml = `<!doctype html><html lang="en"><head><title>Reverie</title>${
 </body></html>
 `;
 
+/* Dec 5 2026 (Kade: "can we make a form so they can do it themselves?"). After the break-in every
+ * family password was reset to a temporary one, and the website had no way to change it: only the
+ * iPhone app had a Change password screen. This page is that screen for the website. It signs in the
+ * same way as every page here (a token from /api/auth/refresh, the httpOnly cookie the SPA uses) and
+ * calls the existing POST /api/auth/changePassword, which proves the current password, keeps this
+ * sign-in (the cookie goes along) and ends every other one. Nothing new on the server side.
+ * The script below uses no dollar-brace placeholders: the page is a template literal, so one would be
+ * filled in here on the server instead of running in the browser. */
+const changePasswordHtml = `<!doctype html><html lang="en"><head><title>Change your password — Kade-AI</title>${SHARED_HEAD}
+<style>
+  form label { display:block; font-weight:600; margin:.9rem 0 .3rem; }
+  form input[type=password], form input[type=text] { width:100%; font-size:1.1rem; padding:.6rem .7rem; border-radius:10px; border:1px solid #b9bfc9; background:#fff; color:#16181d; }
+  @media (prefers-color-scheme: dark){ form input[type=password], form input[type=text]{ background:#242830; color:#e7e9ee; border-color:#3a3f49; } }
+  form input[aria-invalid=true] { border:2px solid #8a1f1f; }
+  .showpw { display:flex; align-items:center; gap:.5rem; font-weight:400; margin-top:.4rem; }
+  .showpw input { width:1.3rem; height:1.3rem; }
+  .pickbtn { display:inline-block; font-size:1.1rem; font-weight:700; padding:.9rem 1.6rem; border-radius:12px; border:0; background:#1f7a49; color:#fff; cursor:pointer; margin-top:1rem; text-decoration:none; }
+  .pickbtn:focus-visible, form input:focus-visible { outline:4px solid #ffbf47; outline-offset:3px; }
+  .status { margin:1rem 0; font-weight:600; }
+  #err { padding:.7rem .9rem; border-radius:10px; font-weight:600; }
+  #err:focus { outline:3px solid #ffbf47; outline-offset:2px; }
+  h2:focus { outline:none; }
+</style>
+</head><body>
+<main>
+<a class="back" href="/you">&larr; Back to You</a>
+<h1>Change your password</h1>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<p id="err" class="err" tabindex="-1" hidden></p>
+<section id="signin" hidden>
+  <h2 id="hSignin" tabindex="-1">Sign in first</h2>
+  <p>To change your password, sign in on this website. After you sign in, this page opens again.</p>
+  <p>If you have not changed your password since November 27, sign in with the password in the email called Your new password for kademurdock.com.</p>
+  <p><a class="pickbtn" href="/login?redirect_to=%2Fchange-password">Go to sign in</a></p>
+  <p>If the chat opens instead, come back to this page: open this same link again, or go to You, then Change Your Password.</p>
+  <p>Do you sign in with a phone number instead of an email address? <a href="/reset-by-phone">Reset your password by phone</a>.</p>
+</section>
+<section id="formSection" hidden>
+  <h2 id="hForm" tabindex="-1">Pick a new password</h2>
+  <p id="who-line" class="muted" hidden></p>
+  <p class="muted">Type the password you use now, then your new one twice. The new one needs 8 characters or more.</p>
+  <form id="pwForm" novalidate>
+    <input type="text" id="who" name="username" autocomplete="username" hidden>
+    <label class="showpw" for="show"><input type="checkbox" id="show"> Show the passwords as I type</label>
+    <label for="cur">Your password now</label>
+    <p id="curHint" class="muted">If you have not changed it since November 27, this is the password in the email called Your new password for kademurdock.com.</p>
+    <input type="password" id="cur" required maxlength="128" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="curHint">
+    <label for="pw1">New password (8 characters or more)</label>
+    <input type="password" id="pw1" required minlength="8" maxlength="128" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <label for="pw2">Type the new password again</label>
+    <input type="password" id="pw2" required minlength="8" maxlength="128" autocomplete="new-password" autocapitalize="none" autocorrect="off" spellcheck="false">
+    <button class="pickbtn" type="submit" id="saveBtn">Change my password</button>
+  </form>
+</section>
+<section id="done" hidden>
+  <h2 id="hDone" tabindex="-1">Your password is changed</h2>
+  <p>Use your new password the next time you sign in, on the website and in the app. Write it down somewhere safe, or let your phone save it.</p>
+  <p>If you also talk to Kade-AI on the phone, tell Kade you changed it, so your calls keep working.</p>
+  <p><a class="pickbtn" href="/c/new">Back to chat</a></p>
+</section>
+<p class="muted">Stuck, or think someone else is in your account? Call or text Kade. Kade will never ask you for your password.</p>
+</main>
+<script>
+(function(){
+  var TOKEN=null;
+  var FIELDS=['cur','pw1','pw2'];
+  var statusEl=document.getElementById('status'), errEl=document.getElementById('err');
+  function el(id){ return document.getElementById(id); }
+  function setStatus(t){ statusEl.textContent=t; }
+  function clearErr(){
+    errEl.hidden=true; errEl.textContent='';
+    FIELDS.forEach(function(id){ var f=el(id); f.removeAttribute('aria-invalid'); f.setAttribute('aria-describedby', id==='cur'?'curHint':''); if(id!=='cur') f.removeAttribute('aria-describedby'); });
+  }
+  /* Errors take focus so a screen reader reads the reason first; the field to fix is marked and named by the error. */
+  function fail(t, fieldId, clearIds){
+    setStatus('');
+    (clearIds||[]).forEach(function(id){ el(id).value=''; });
+    errEl.textContent=t; errEl.hidden=false;
+    if(fieldId){ var f=el(fieldId); f.setAttribute('aria-invalid','true'); f.setAttribute('aria-describedby', fieldId==='cur'?'err curHint':'err'); }
+    errEl.focus();
+  }
+  function show(id, heading){ ['signin','formSection','done'].forEach(function(s){ el(s).hidden=(s!==id); }); var h=el(heading); if(h) h.focus(); }
+  async function getToken(){
+    try{
+      var r=await fetch('/api/auth/refresh',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:'{}'});
+      if(!r.ok) return null;
+      var j=await r.json();
+      var u=(j&&j.user)||{};
+      if(typeof u.email==='string'){ el('who').value=u.email; }
+      if(typeof u.email==='string'||typeof u.name==='string'){
+        var line=el('who-line');
+        line.textContent='Signed in as '+(u.name||'')+(u.email?(u.name?' ('+u.email+')':u.email):'')+'.';
+        line.hidden=false;
+      }
+      return (j&&j.token)||null;
+    }catch(e){ return null; }
+  }
+  async function send(cur, next){
+    return fetch('/api/auth/changePassword',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json','Authorization':'Bearer '+TOKEN},body:JSON.stringify({currentPassword:cur,newPassword:next})});
+  }
+  function hidePasswords(){ el('show').checked=false; FIELDS.forEach(function(id){ el(id).type='password'; }); }
+  el('show').addEventListener('change', function(ev){
+    var t=ev.target.checked?'text':'password';
+    FIELDS.forEach(function(id){ el(id).type=t; });
+  });
+  FIELDS.forEach(function(id){ el(id).addEventListener('input', function(){ if(!errEl.hidden) clearErr(); }); });
+  var UNKNOWN='We could not tell if your password changed. Try signing in with your new password. If that does not work, use the one you had before.';
+  el('pwForm').addEventListener('submit', async function(ev){
+    ev.preventDefault();
+    clearErr();
+    var cur=el('cur').value, a=el('pw1').value, b=el('pw2').value;
+    if(!cur){ fail('Type the password you use now.', 'cur'); return; }
+    if(a.length<8){ fail('The new password needs 8 characters or more. Type it again.', 'pw1', ['pw1','pw2']); return; }
+    if(a!==b){ fail('The two new passwords were different. Type the new password in both boxes again.', 'pw1', ['pw1','pw2']); return; }
+    if(a===cur){ fail('The new password is the same as the one you use now. Type a different new password in both boxes.', 'pw1', ['pw1','pw2']); return; }
+    var btn=el('saveBtn'); btn.disabled=true;
+    var holdButton=false;
+    hidePasswords();
+    setStatus('Changing your password…');
+    try{
+      var r=await send(cur, a);
+      if(r.status===401){
+        TOKEN=await getToken();
+        if(TOKEN) r=await send(cur, a);
+        if(!TOKEN||r.status===401){ btn.disabled=false; setStatus(''); show('signin','hSignin'); return; }
+      }
+      var d=null; try{ d=await r.json(); }catch(e){ d=null; }
+      if(r.ok){
+        FIELDS.forEach(function(id){ el(id).value=''; });
+        setStatus('');
+        show('done','hDone');
+      } else if(r.status===429){
+        holdButton=true;
+        fail('Too many tries. Wait a few minutes, then try again. Nothing changed.');
+        setTimeout(function(){ btn.disabled=false; }, 120000);
+      } else if(!d||r.status>=502){
+        fail(UNKNOWN);
+      } else {
+        var msg=(d&&d.message)||'That did not work. Nothing changed. Try again.';
+        if(r.status===403&&/^That is not your current password/.test(msg)) fail(msg, 'cur', ['cur']);
+        else fail(msg);
+      }
+    }catch(e){ fail(UNKNOWN); }
+    if(!holdButton) btn.disabled=false;
+  });
+  (async function(){
+    setStatus('Checking that you are signed in…');
+    TOKEN=await getToken();
+    setStatus('');
+    if(TOKEN) show('formSection','hForm'); else show('signin','hSignin');
+  })();
+})();
+</script>
+</body></html>`;
+
 module.exports = {
+  changePasswordHtml,
   feedHtml,
   dashboardHtml,
   creationsHtml,

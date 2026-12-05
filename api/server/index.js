@@ -427,6 +427,10 @@ const startServer = async () => {
   app.get('/brief', routes.kade.briefPage);
   app.get('/request-access', routes.kade.requestAccessPage);
   app.get('/reset-by-phone', routes.kade.phoneResetPage);
+  /* Dec 5 2026: change your password on the website while signed in. */
+  app.get('/change-password', routes.kade.changePasswordPage);
+  /* Phones' and browsers' password checkers open this address to change a password. */
+  app.get('/.well-known/change-password', (_req, res) => res.redirect(302, '/change-password'));
   app.get('/access-requests', routes.kade.accessRequestsPage);
   app.get('/world', routes.kade.worldPage);
   app.get('/diary', (_req, res) => res.redirect(302, '/logbook'));

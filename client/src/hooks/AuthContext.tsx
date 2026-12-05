@@ -113,6 +113,8 @@ const AuthContextProvider = ({
             '/reading-room',
             '/family-history',
             '/agent-work',
+            /* Dec 5 2026: the website's Change your password page, a server page. */
+            '/change-password',
           ].includes(destinationPath) ||
           destinationPath.startsWith('/library/') ||
           destinationPath.startsWith('/watch/')

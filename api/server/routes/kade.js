@@ -3129,6 +3129,8 @@ router.requestAccessPage = sendHtml(REQUEST_ACCESS_HTML);
 // Public on purpose: the person using it is locked out.
 require('./kadePhoneReset').mountPhoneReset(router);
 router.phoneResetPage = sendHtml(require('./kadePages').phoneResetHtml);
+/* Dec 5 2026: change your password on the website while signed in (kadePages changePasswordHtml). */
+router.changePasswordPage = sendHtml(require('./kadePages').changePasswordHtml);
 // Sep 23 2026: /feedback, the page Android's "Send feedback" row has opened since Sep 4.
 router.feedbackFormPage = sendHtml(require('./kadePages').feedbackFormHtml);
 router.accessRequestsPage = sendHtml(ACCESS_REQUESTS_HTML);
