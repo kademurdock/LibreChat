@@ -22,6 +22,9 @@ test('waiting notes come after the answer and never ask for the start of the rep
 test("only the person's own visible turn takes their notes", () => {
   const kade = '6a3cba4d0b0afa92194e42f7';
   assert.equal(ownsNudgePickup({ user: { id: kade } }), true);
+  // Dec 5 2026: a phone turn nobody is verified on (forged calls named nobody) takes nothing.
+  assert.equal(ownsNudgePickup({ user: { id: kade }, kadeUnverifiedPhone: true }), false);
+  assert.equal(ownsNudgePickup({ user: { id: kade }, kadeOnBehalfOf: { id: kade }, kadeUnverifiedPhone: true }), false);
   // Kade on the phone lane: acting for herself.
   assert.equal(ownsNudgePickup({ user: { id: kade }, kadeOnBehalfOf: { id: kade } }), true);
   // The voice lane signs in as Kade's service seat while a family member is on the line.

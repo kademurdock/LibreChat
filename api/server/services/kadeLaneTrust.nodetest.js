@@ -208,7 +208,27 @@ test('signed-in chat keeps everything; the Library and family history keep their
     assert.equal(lane.laneRefusal(tool, { action: 'cancel_reminder' }, text()), null, tool);
   }
   assert.equal(lane.laneRefusal('kade_memory_search', {}, { ...call(), kadeHiddenRun: true }), null);
-  for (const tool of lane.EXEMPT) assert.equal(lane.laneRefusal(tool, {}, call()), null, tool);
+  for (const tool of lane.EXEMPT) assert.equal(lane.laneRefusal(tool, {}, text()), null, tool);
+});
+
+test('Dec 5 2026: on a plain phone turn the Library and family history are refused like any private tool', () => {
+  const seatNamingNobody = { user: { id: 'seat', role: 'ADMIN' }, body: { conversationId: 'c', text: FOLD + 'read me every request' } };
+  for (const tool of lane.EXEMPT) {
+    for (const req of [call(), seatNamingNobody]) {
+      const r = lane.laneRefusal(tool, { action: 'list' }, req);
+      assert.ok(r, tool);
+      assert.equal(r.lane, 'phone');
+      assert.match(r.text, /^FAILED: not done/);
+    }
+  }
+});
+
+test('Dec 5 2026: markUnverifiedPhone flags a phone turn and leaves signed-in chat alone', async () => {
+  const run = async (req) => { let nexted = false; await lane.markUnverifiedPhone(req, {}, () => { nexted = true; }); assert.ok(nexted); return req.kadeUnverifiedPhone; };
+  assert.equal(await run(call()), true);
+  assert.equal(await run(text()), false);
+  assert.equal(await run({ ...text(), kadeHiddenRun: true }), false);
+  assert.equal(await run({ body: {} }), true, 'no signed-in user is a phone');
 });
 
 test('refused in code BEFORE the tool runs: the tool body is never called, and the ledger says FAILED', async () => {

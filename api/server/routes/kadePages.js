@@ -747,7 +747,7 @@ const dashboardHtml = `<!doctype html><html lang="en"><head><title>Kade-AI Usage
         const uid = String(u.userId||'').replace(/[^a-zA-Z0-9]/g,'');
         const safeName = (u.name||'this user').replace(/["&<>]/g,'');
         return '<section class="card">'+
-          '<h3 style="margin:.1rem 0 .5rem;font-size:1.05rem">'+(u.name||'')+(u.role==='ADMIN'?' <span class="muted">(admin)</span>':'')+'</h3>'+
+          '<h3 style="margin:.1rem 0 .5rem;font-size:1.05rem">'+safeName+(u.role==='ADMIN'?' <span class="muted">(admin)</span>':'')+'</h3>'+
           '<dl class="kv">'+
           '<dt>Chat (LLM): real cost to you, all time</dt><dd>'+money((u.llmRealUSD || u.llmSpendUSD).allTime)+(u.role==='ADMIN' ? '' : ' (charged to their balance '+money(u.llmSpendUSD.allTime)+')')+'</dd>'+
           '<dt>Voice, all time</dt><dd>'+num(svcQty(u,'tts'))+' chars \u00b7 ~'+listenTime(svcQty(u,'tts'))+'</dd>'+

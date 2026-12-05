@@ -20,6 +20,9 @@
 function ownsNudgePickup(req) {
   if (!req || !req.user || !req.user.id) return false;
   if (req.kadeHiddenRun === true) return false;
+  /* Dec 5 2026: a phone turn nobody is verified on (kadeLaneTrust.markUnverifiedPhone) never takes the
+   * owner's notes. Forged calls that named nobody took 298 of them, intruder text included. */
+  if (req.kadeUnverifiedPhone === true) return false;
   // The voice lane named someone on the line but the lookup failed: not Kade's turn either.
   if (req.kadeOnBehalfOfUnresolved === true) return false;
   const actingFor = req.kadeOnBehalfOf && req.kadeOnBehalfOf.id;

@@ -275,7 +275,12 @@ const KINDS = {
 };
 
 /* Left to their own access rules on purpose (the Library and family history are not changed by
- * this card); they already refuse an unmatched caller themselves. */
+ * this card); they already refuse an unmatched caller themselves.
+ * Dec 5 2026: except on a plain phone turn. A phone turn that names nobody runs on the service
+ * seat, and these tools then took the seat's own owner (Kade, ADMIN) as the person: from Nov 29 a
+ * forged caller filed Library requests in her name, started paid research and searched the whole
+ * Library, and kept asking for kade_family_history. On the 'phone' lane they are now refused like
+ * any private tool; a paired phone and every signed-in lane keep their own rules. */
 const EXEMPT = new Set(['kade_library', 'kade_library_requests', 'kade_family_history']);
 
 /** The kind of one call. */
@@ -300,11 +305,11 @@ const LINE_PAIRED = 'I can do that in the app.';
  * @returns {{ lane: string, kind: string, text: string } | null}
  */
 function laneRefusal(tool, input, req, env = process.env) {
-  if (EXEMPT.has(tool)) return null;
+  if (EXEMPT.has(tool) && laneTrust(req, env) !== PHONE) return null;
   const lane = laneTrust(req, env);
   const allowed = ALLOWED[lane];
   if (!allowed) return null;
-  const kind = kindOf(tool, input);
+  const kind = EXEMPT.has(tool) ? 'private' : kindOf(tool, input);
   if (allowed.has(kind)) return null;
   const line = lane === PAIRED ? LINE_PAIRED : LINE_PHONE;
   const why =
@@ -318,7 +323,28 @@ function laneRefusal(tool, input, req, env = process.env) {
   };
 }
 
+/**
+ * Dec 5 2026 (the forged-call wave): mark a turn the platform cannot tie to a person, for the
+ * memory audience rule (packages/api memory/audience.ts ownsPrivateMemory) and the waiting-notes
+ * pickup (kadeNudgeTurn.ownsNudgePickup). From Nov 29 to Dec 5 forged phone sessions ran on Kade's
+ * service seat naming nobody, so the agents read her saved memories and queued notes aloud to the
+ * caller, and the memory keeper wrote 159 memories from what the caller said. On the 'phone' lane
+ * there is now no private memory, no keeper and no notes. A paired phone, signed-in app voice and
+ * every signed-in chat are unchanged. Fails closed: if the lane cannot be worked out, it is a phone.
+ * Express middleware; runs after resolveKadeOnBehalfOf, markVoiceLane and markHiddenRun.
+ */
+async function markUnverifiedPhone(req, _res, next) {
+  try {
+    await resolvePairing(req);
+    req.kadeUnverifiedPhone = laneTrust(req) === PHONE;
+  } catch {
+    req.kadeUnverifiedPhone = true;
+  }
+  next();
+}
+
 module.exports = {
+  markUnverifiedPhone,
   laneTrust,
   resolvePairing,
   pairedOnThisCall,

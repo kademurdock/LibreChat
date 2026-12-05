@@ -12,6 +12,7 @@ const { initializeClient } = require('~/server/services/Endpoints/agents');
 const { resolveKadeOnBehalfOf } = require('~/server/services/kadeOnBehalfOf');
 const { markVoiceLane } = require('~/server/services/kadeVoiceLane');
 const { markHiddenRun } = require('~/server/services/kadeHiddenRun');
+const { markUnverifiedPhone } = require('~/server/services/kadeLaneTrust');
 const AgentController = require('~/server/controllers/agents/request');
 const addTitle = require('~/server/services/Endpoints/agents/title');
 const { getRoleByName } = require('~/models');
@@ -47,6 +48,8 @@ router.use(resolveKadeOnBehalfOf);
 router.use(markVoiceLane);
 /** KADE Oct 16 2026: server-built character turns — see services/kadeHiddenRun. */
 router.use(markHiddenRun);
+/** KADE Dec 5 2026: a phone turn nobody is verified on gets no private memory and no waiting notes — see services/kadeLaneTrust. */
+router.use(markUnverifiedPhone);
 router.use(buildEndpointOption);
 
 const controller = async (req, res, next) => {
