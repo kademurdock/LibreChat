@@ -4832,6 +4832,7 @@ const changePasswordHtml = `<!doctype html><html lang="en"><head><title>Change y
   <p>If you have not changed your password since November 27, sign in with the password in the email called Your new password for kademurdock.com.</p>
   <p><a class="pickbtn" href="/login?redirect_to=%2Fchange-password">Go to sign in</a></p>
   <p>If the chat opens instead, come back to this page: open this same link again, or go to You, then Change Your Password.</p>
+  <p>Can't sign in, or the emailed password is not working? <a href="/forgot-password">Get a link by email to pick a new password</a>. You do not need your old password for that.</p>
   <p>Do you sign in with a phone number instead of an email address? <a href="/reset-by-phone">Reset your password by phone</a>.</p>
 </section>
 <section id="formSection" hidden>

@@ -40,6 +40,7 @@ const { registerSchema } = require('~/strategies/validators');
 const { getAppConfig } = require('~/server/services/Config');
 const { sendEmail } = require('~/server/utils');
 const { resetCap, capIsOn } = require('~/server/services/kadeResetCap');
+const { resetHeldFor, resetLinkSeconds } = require('~/server/services/kadeResetHold');
 
 const domains = {
   client: process.env.DOMAIN_CLIENT,
@@ -472,7 +473,7 @@ const requestPasswordReset = async (req) => {
  * The part of a reset request that runs after the caller has their answer:
  * look the account up, check the per-account cap, then make and email a link.
  * Returns what happened, for logs and tests only.
- * @returns {Promise<'no-account' | 'tenant-blocked' | 'capped' | 'sent'>}
+ * @returns {Promise<'no-account' | 'tenant-blocked' | 'held' | 'capped' | 'sent'>}
  */
 const deliverPasswordReset = async (email, ip, baseConfig) => {
   if (typeof email !== 'string' || !email.trim()) {
@@ -502,9 +503,18 @@ const deliverPasswordReset = async (email, ip, baseConfig) => {
     return 'no-account';
   }
 
+  /* Dec 9 2026: the owner and the test seats never get a reset link by email
+   * (kadeResetHold.js). Nothing is sent and no token is made. */
+  const held = resetHeldFor(user);
+  if (held) {
+    logger.warn(`[requestPasswordReset] Held (${held}), nothing sent. [ID: ${user._id}] [IP: ${ip}]`);
+    return 'held';
+  }
+
   /* Nov 26 2026 (Part 460): one email per account every 15 minutes, three a
-   * day (kadeResetCap.js). Checked before the old link is touched, so a flood
-   * of requests cannot keep cancelling a link the person is about to use. */
+   * day (kadeResetCap.js). Checked before the old link is touched. Dec 9 2026:
+   * links now last an hour, so a second request 15 minutes later does replace
+   * a link that is still good; the email says only the newest one works. */
   let claim = null;
   if (capIsOn()) {
     claim = await resetCap().take(user._id);
@@ -529,7 +539,8 @@ const deliverPasswordReset = async (email, ip, baseConfig) => {
       type: AuthTokenTypes.PASSWORD_RESET,
       token: hash,
       createdAt: Date.now(),
-      expiresIn: 900,
+      /* Dec 9 2026: an hour, not 15 minutes (kadeResetHold.resetLinkSeconds): mail can be slow. */
+      expiresIn: resetLinkSeconds(),
     });
 
     const link = `${domains.client}/reset-password?token=${resetToken}&userId=${user._id}`;
@@ -580,6 +591,18 @@ const resetPassword = async (userId, token, password) => {
   ) {
     return new Error('Invalid password reset request');
   }
+  /* Dec 9 2026: a held account (the owner, a test seat) cannot be reset by a link at all, even
+   * one made before it was put on hold (kadeResetHold.js). Same words as any bad link. */
+  let heldUser = null;
+  try {
+    heldUser = await findUser({ _id: userId }, 'email _id role');
+  } catch {
+    return new Error('Invalid or expired password reset token');
+  }
+  if (!heldUser || resetHeldFor(heldUser)) {
+    return new Error('Invalid or expired password reset token');
+  }
+
   const passwordResetToken = await findPasswordResetToken(userId);
 
   const expires = new Date(passwordResetToken?.expiresAt).getTime();

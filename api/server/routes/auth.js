@@ -88,8 +88,18 @@ router.post(
   middleware.validatePasswordReset,
   resetPasswordRequestController,
 );
+/* Dec 9 2026: each try at a reset link costs the server a slow password-hash check, so one address
+ * gets ten tries in ten minutes (RESET_LINK_MAX / RESET_LINK_WINDOW minutes). */
+const resetLinkLimiter = require('express-rate-limit')({
+  windowMs: (Number(process.env.RESET_LINK_WINDOW) || 10) * 60 * 1000,
+  max: Number(process.env.RESET_LINK_MAX) || 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many tries. Wait a few minutes, then use the link in your newest email.' },
+});
 router.post(
   '/resetPassword',
+  resetLinkLimiter,
   middleware.checkBan,
   middleware.validatePasswordReset,
   resetPasswordController,
