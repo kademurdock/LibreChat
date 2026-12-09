@@ -46,6 +46,8 @@ stubModules({
   '~/models/kadeAsset': { logKadeAsset: async () => {}, KadeAsset: {} },
   '~/server/services/kadeRealCost': { userPriceFactor: () => 2, payerFromReq: () => null },
   '~/server/services/kadeSpendGate': require(path.join(__dirname, '../../../../server/services/kadeSpendGate')),
+  /* Dec 9 2026: FalAI.js asks this file which Seed Audio model a clip runs on; the real one runs here. */
+  '~/server/services/kadeSeedAudio': require(path.join(__dirname, '../../../../server/services/kadeSeedAudio')),
 });
 
 process.env.KADE_FAL_MONTHLY_CAP_USD = '0';

@@ -710,7 +710,34 @@ function draftTimeoutMs(timeoutMs, wantsWords) {
 const SCRIPT_DAILY_CAP = Number(process.env.KADE_SOUNDBOOTH_SCRIPT_CAP || 40);
 const MAX_SCENEMA_CHARS = LIMITS.scenemaPart; // the bridge's own cap (4000); mirrored so we fail early and kindly
 const MAX_SEED_CHARS = LIMITS.seed; // Seed Audio's hard cap per clip (2048)
-const SEED_USD_PER_MIN = 0.1875; // fal's listed price, read Sep 2 2026 (Part 119.2)
+/* Dec 9 2026: Seed Audio moved from 1.0 to 1.5 on fal (her word: "just go ahead and switch").
+ * services/kadeSeedAudio.js holds each model's address, price and limits, picks the model for
+ * each take, and explains why; KADE_SEED_AUDIO_MODEL=1.0 puts everything back on 1.0.
+ *   - The price was typed here as 0.1875 (1.0, read Sep 2 2026, Part 119.2). It is now the
+ *     price of the model the server is set to: 0.15 a minute on 1.5.
+ *   - MAX_SEED_CHARS above stays 2,048 on purpose. Seed Audio 1.5 would read 10,000
+ *     characters, but a render here waits on one web request for 180 seconds and the phone
+ *     waits 240, and nobody has timed a long 1.5 take yet. A take that outlives the wait can
+ *     be billed with nothing to show for it. Raise it only after a timed test.
+ *   - Three clips, as before. 1.5 takes six; the screens are built around three.
+ *   - A take with a preset voice, or with no spoken line in quotes, is still made by 1.0 at
+ *     1.0's price (1.5 has no presets and performs quoted lines). seedPlan decides. */
+const seedAudio = require('../services/kadeSeedAudio');
+const SEED_MODEL = seedAudio.seedDefault();
+const SEED_USD_PER_MIN = SEED_MODEL.usdPerMin;
+/** The model for one take, from its script and its settings (a clip beats a preset, as it always has). */
+function seedTakePlan(script, opts) {
+  const clips = Array.isArray(opts && opts.audio_urls) ? opts.audio_urls.filter(Boolean).length : opts && opts.reference_voice_url ? 1 : 0;
+  const voice = !clips && opts && typeof opts.voice === 'string' && opts.voice.trim() ? opts.voice.trim() : null;
+  return seedAudio.seedPlan({ prompt: script, voice, clips });
+}
+/** Said after a quote or a take that the older model makes, so the price heard is the price paid. */
+function seedPlanNote(plan) {
+  if (!plan || plan.model.version !== '1.0' || plan.why === 'switch') return null;
+  return plan.why === 'preset'
+    ? 'This take uses a preset voice, so the older Seed Audio 1.0 makes it, at its own price. Seed Audio 1.5 has no preset voices.'
+    : 'This script has no spoken line in quotes, so the older Seed Audio 1.0 makes it, at its own price. Seed Audio 1.5 performs quoted lines.';
+}
 const MAX_LYRIA_CHARS = LIMITS.lyriaBrief; // the brief (3000), not the lyrics; Lyria reads a description
 /* Sep 25 2026: the words have their own cap, the same 8,000 YuE2 and a carry
  * already use. A 45-65 line song with section tags runs about 2,000-4,000
@@ -911,6 +938,19 @@ HOW THIS ENGINE WORKS, so you write for it:
 - NEVER use %%%…%%% markers. That is a different engine's syntax. A delivery note goes in parentheses after the name, or as the manner before the colon — nowhere else.
 - Output the script and nothing else. No code fence, no preamble.`;
 
+/* Dec 9 2026: the same format, as Seed Audio 1.5 reads it. ByteDance's partner guide says most
+ * 1.0 prompts carry over unchanged, so only three lines differ: the name, the two-minute line
+ * (two minutes was 1.0's ceiling; here it is only what a full script speaks), and the bare
+ * [start:end] timing line, which 1.5 on fal does not document and which has no quoted line for
+ * 1.5 to perform. The @Audio names stay: seedBody turns them into 1.5's "reference 1" on the
+ * way out. A scene with no speech is still allowed; it is made by Seed Audio 1.0. The words
+ * above are kept exactly as they were for KADE_SEED_AUDIO_MODEL=1.0. */
+const SEED_GRAMMAR_15 = SEED_GRAMMAR
+  .replace('SEED AUDIO 1.0 SCRIPT FORMAT', 'SEED AUDIO 1.5 SCRIPT FORMAT')
+  .replace("Two minutes is the model's maximum per generation, not a guaranteed duration for a given character count.", 'A full script speaks for about two minutes; the length is not guaranteed for a given character count.')
+  .replace('- Optional exact timing: put [start:end] at the front of a line, e.g. "[5.5s:8.0s] Maya! Wait." and that line is fitted to that window.\n', '- Every spoken or sung line goes inside double quotes after its speaker. Do not put a bare timestamp in front of a line.\n');
+const seedGrammar = () => (SEED_MODEL.version === '1.5' ? SEED_GRAMMAR_15 : SEED_GRAMMAR);
+
 const MUSIC_GRAMMAR = `LYRIA 3.5 MUSIC BRIEF FORMAT (the only format you may output):
 
 Plain prose, a few short sentences, in THIS order. NOT a screenplay, NOT lines of dialogue, NOT XML. This engine reads a description of a piece of music and writes the whole record: arrangement, performance and, if asked, sung words. Google's own prompt guide for it (read September 11 2026) rewards specifics in a fixed order, so write them in that order:
@@ -1094,7 +1134,7 @@ function systemPrompt({ engine, mode, band, cover }) {
 ${styleLine} Keep production directions out of the lyrics. Do not use XML, dialogue notation, a Negative Tag Box, trained-style trigger words or a Lyria timeline. The lyrics and section layout determine the song's length; a prose duration is a creative aim, not an exact timing control.
 ${mode === 'write' ? 'For a sung song, follow the direction with a Lyrics: heading and complete original lyrics. Keep [Verse 1], [Chorus] and other section tags alone on their lines. Write out each repeated chorus. Backing vocals and ad-libs go in (parentheses): after the lead phrase on the same line, or on their own line when the backing voice sings alone.' + spelling + ' If the user supplies lyrics, preserve every word exactly. For an instrumental request, provide only the instrumental style direction: do not invent words.' : 'Format the direction only. Never invent lyrics. If lyrics are included in the text, preserve them exactly under a separate Lyrics: heading.'}
 No code fence, no preamble, no headings other than Lyrics:.`;
-  const grammar = engine === 'yue2' || engine === 'ace' ? yue : engine === 'lyria' ? music : engine === 'seed' ? SEED_GRAMMAR : SCENEMA_GRAMMAR;
+  const grammar = engine === 'yue2' || engine === 'ace' ? yue : engine === 'lyria' ? music : engine === 'seed' ? seedGrammar() : SCENEMA_GRAMMAR;
   const job =
     mode === 'write'
       ? (engine === 'lyria' || engine === 'yue2' || engine === 'ace')
@@ -1910,7 +1950,7 @@ const isKade = (user) => String((user && user.role) || '').toUpperCase() === 'AD
 const priced = (usd, factor) => Math.round(usd * (factor || 1) * 1000) / 1000;
 
 /* ---------- estimates, said out loud before anything is spent ------------- */
-function estimateFor(engine, script, factor = 1) {
+function estimateFor(engine, script, factor = 1, seedOpts = null) {
   const { words, seconds } = spokenSeconds(script);
   if (engine === 'lyria') {
     /* The only per-SONG price in the booth. The brief's length says nothing
@@ -1929,14 +1969,26 @@ function estimateFor(engine, script, factor = 1) {
     };
   }
   if (engine === 'seed') {
-    const costUSD = priced(Math.round((seconds / 60) * SEED_USD_PER_MIN * 1000) / 1000, factor);
+    /* Dec 9 2026: quoted at the price of the model that will make THIS take (seedTakePlan):
+     * $0.15 a minute on Seed Audio 1.5, and still $0.1875 for a take 1.0 has to make (a
+     * preset voice, or no spoken line). When that is the older model, the quote says so. */
+    const plan = seedTakePlan(script, seedOpts);
+    /* The quote used to follow the spoken words alone. Seed Audio 1.5 can run for minutes where
+     * 1.0 stopped at two, so when the directions themselves ask for more sound than the words
+     * fill ("three minutes of storm, then one line"), that length is quoted, and said. */
+    const asked = seedAudio.seedAskedSeconds(script, plan.model);
+    const length = Math.max(seconds, asked);
+    const costUSD = priced(seedAudio.seedCost(length, plan.model), factor);
+    const older = seedPlanNote(plan);
+    const longer = asked > seconds ? 'The script asks for about that much sound, so this is the price for that length, not only for the spoken words.' : null;
     return {
       engine,
       words,
-      audioSeconds: seconds,
-      renderSeconds: Math.max(10, Math.round(seconds * 0.5)),
+      audioSeconds: length,
+      renderSeconds: Math.max(10, Math.round(length * 0.5)),
       costUSD,
-      spoken: sayEstimate(seconds, Math.max(10, Math.round(seconds * 0.5)), costUSD, false),
+      model: plan.model.usageModel,
+      spoken: [sayEstimate(length, Math.max(10, Math.round(length * 0.5)), costUSD, false), longer, older].filter(Boolean).join(' '),
     };
   }
   const renderSeconds = null;
@@ -1951,6 +2003,41 @@ function estimateFor(engine, script, factor = 1) {
   };
 }
 
+/* Dec 9 2026: the Seed Audio card as Seed Audio 1.5 needs it said. The GUIDE above is left
+ * exactly as it was written for 1.0 (other files lift it out of this one by its text, and it is
+ * what KADE_SEED_AUDIO_MODEL=1.0 serves again). On 1.5 four things on the card change, and
+ * only these: the price; the preset voices and the Multilingual switch, which now belong to
+ * the older model; and the two-second floor for a clip. Nothing here promises more than 1.5
+ * on fal does: three clips, about two minutes, the same 2,048 characters. */
+function seedCostLine(factor) {
+  const cents = (usd) => `${Math.round(usd * (factor || 1) * 100)} cents`;
+  const line = `About ${cents(SEED_USD_PER_MIN)} a minute. Back in seconds. Up to two minutes a pass.`;
+  if (SEED_MODEL.version !== '1.5') return line;
+  return `${line} A preset voice, or a scene with no spoken words, is made by the older Seed Audio 1.0, at about ${cents(seedAudio.SEED_MODELS['1.0'].usdPerMin)} a minute.`;
+}
+function seedGuide(guide, factor) {
+  const card = guide && guide.engines && guide.engines.seed;
+  if (!card || SEED_MODEL.version !== '1.5') return guide;
+  const hints = {
+    voice: 'A built-in voice for a single narrator. These belong to the older Seed Audio 1.0, so a take that uses one is made by 1.0, at its price. Leave it off when you describe the voices or import clips.',
+    multilingual: 'Seed Audio 1.5 follows the language your lines are written in. This switch only matters for a take the older Seed Audio 1.0 makes: a preset voice, or no spoken words.',
+  };
+  return {
+    ...guide,
+    engines: {
+      ...guide.engines,
+      seed: {
+        ...card,
+        cost: seedCostLine(factor),
+        howToWrite: (card.howToWrite || []).map((line) =>
+          line.replace('Write in the language the lines are spoken in, and turn on Multilingual for any language but English.', 'Put every spoken or sung line in quotes, and write each line in the language it is spoken in.')),
+        settings: (card.settings || []).map((s) =>
+          hints[s.key] ? { ...s, hint: hints[s.key] } : s.key === 'audio_urls' ? { ...s, hint: `${s.hint} Each clip needs at least two seconds.` } : s),
+      },
+    },
+  };
+}
+
 /** The guide's price lines at this person's factor; the shared GUIDE is never changed. */
 function guidePriced(guide, factor) {
   if (!factor || factor === 1) return guide;
@@ -1960,7 +2047,8 @@ function guidePriced(guide, factor) {
     engines: {
       ...guide.engines,
       lyria: { ...guide.engines.lyria, cost: `About ${cents(LYRIA_USD_PER_SONG)} a song, whatever its length. Usually back in under a minute.` },
-      seed: { ...guide.engines.seed, cost: `About ${cents(SEED_USD_PER_MIN)} a minute. Back in seconds. Up to two minutes a pass.` },
+      /* Dec 9 2026: the price of the Seed Audio model in use (15 cents on 1.5), built in one place. */
+      seed: { ...guide.engines.seed, cost: seedCostLine(factor) },
     },
   };
 }
@@ -2906,7 +2994,7 @@ async function scriptHandler(req, res) {
     const readyEstimate =
       engine === 'yue2' || engine === 'ace'
         ? { spoken: 'The draft is ready. Generating the song is a separate paid action.' }
-        : estimateFor(engine, script, priceFactor(req.user));
+        : estimateFor(engine, script, priceFactor(req.user), b); // b: a Seed quote needs the preset voice and the clips (Dec 9 2026)
     const estimate = structureWarning
       ? {
           spoken:
@@ -3240,7 +3328,8 @@ router.post('/render', requireJwtAuth, express.json({ limit: '128kb' }), async (
   if (b.estimateOnly === true) {
     const quoteScript = b.preview === true && engine === 'scenema'
       ? previewExcerpt(script, { maxWords: 40 }).prompt : script;
-    const estimate = estimateFor(engine, quoteScript, priceFactor(req.user));
+    /* Dec 9 2026: `b` rides along so a Seed quote is priced for the model that will make the take. */
+    const estimate = estimateFor(engine, quoteScript, priceFactor(req.user), b);
     if (wording) { estimate.audioSeconds = null; estimate.spoken = `AuK will make ${wordPlan.length === 1 ? 'this change' : `these ${wordPlan.length} changes, one after another,`} with ${wordTakes} fresh take${wordTakes === 1 ? '' : 's'} each, and keep a take only if it says the new words. Every take uses GPU time; startup is billed too. ` + estimate.spoken; }
     else if (fixing) { estimate.audioSeconds = taskPlan.genSeconds; estimate.spoken = `AuK will make this change to your imported recording: ${taskPlan.caption} It saves a new take, and each try is a fresh one. Your original is kept. GPU time is billed; the cost depends on recording length and startup. ` + estimate.spoken; }
     else if (editing) { estimate.audioSeconds = b.gen_seconds || null; estimate.spoken = 'AuK will edit your imported recording and save a new take. GPU time is billed; the cost depends on recording length and startup. ' + estimate.spoken; }
@@ -3802,7 +3891,8 @@ router.post('/render', requireJwtAuth, express.json({ limit: '128kb' }), async (
     await project.save();
 
     /* Oct 2 2026: fal takes a reference clip of up to 30 seconds and 10 MB, as
-     * WAV, MP3 or Ogg Opus. Her 32.6-second voice clip failed three renders in a
+     * WAV, MP3 or Ogg Opus. (Dec 9 2026: Seed Audio 1.5 takes WAV or MP3 only, so an
+     * Ogg Opus clip now gets a WAV copy as well.) Her 32.6-second voice clip failed three renders in a
      * row. Each clip in her own storage is checked first; a long one is cut to
      * 29.5 seconds (at a pause when there is one) into a stored copy that later
      * renders reuse, and the answer says so (kadeSoundBoothSeedClips.js). The
@@ -3838,9 +3928,18 @@ router.post('/render', requireJwtAuth, express.json({ limit: '128kb' }), async (
     if (opts.audio_urls?.length) body.audio_urls = sentUrls || opts.audio_urls;
     else if (opts.voice) body.voice = opts.voice;
 
+    /* Dec 9 2026: Seed Audio 1.5 makes this take, unless it has a preset voice or no spoken
+     * line in quotes; those two are still made by 1.0, the only one that can (seedTakePlan,
+     * services/kadeSeedAudio.js). The body above is the shape 1.0 reads. For 1.5, seedBody
+     * leaves out the two fields it does not have (voice, multilingual) and turns @Audio1 into
+     * its own wording, "reference 1". The answer has the same shape from both models. */
+    const seedPlan = seedTakePlan(script, opts);
+    const seedModel = seedPlan.model;
+    const seedNote = seedPlanNote(seedPlan);
+
     let r;
     try {
-      r = await axios.post('https://fal.run/bytedance/seed-audio-1.0', body, {
+      r = await axios.post(seedAudio.seedUrl(seedModel), seedAudio.seedBody(seedModel, body), {
         headers: { Authorization: `Key ${falKey}`, 'Content-Type': 'application/json' },
         timeout: 180000,
       });
@@ -3868,14 +3967,15 @@ router.post('/render', requireJwtAuth, express.json({ limit: '128kb' }), async (
         .json({ error: 'Seed Audio returned no clip. Try rewording it.', projectId: String(project._id) });
     }
     const seconds = Math.max(1, Math.round(Number(audio.duration) || 0));
-    const costUSD = Math.round((seconds / 60) * SEED_USD_PER_MIN * 1000) / 1000;
+    /* Charged at the price of the model that made it: $0.15 a minute on 1.5, $0.1875 on 1.0. */
+    const costUSD = seedAudio.seedCost(seconds, seedModel);
     logKadeUsage({
       userId: req.user.id,
       service: 'fal_audio',
       quantity: seconds,
       unit: 'seconds',
       costUSD,
-      metadata: { model: 'seed-audio-1.0', via: 'sound-booth', format: body.output_format },
+      metadata: { model: seedModel.usageModel, via: 'sound-booth', format: body.output_format, ...(seedPlan.why ? { keptOn: seedPlan.why } : {}) },
     }).catch(() => {});
     let assetId = null;
     try {
@@ -3885,7 +3985,7 @@ router.post('/render', requireJwtAuth, express.json({ limit: '128kb' }), async (
         service: 'fal_audio',
         url: audio.url,
         prompt: script,
-        model: 'seed-audio-1.0',
+        model: seedModel.usageModel,
         costUSD,
         metadata: { seconds, via: 'sound-booth', projectId: String(project._id) },
       });
@@ -3898,7 +3998,7 @@ router.post('/render', requireJwtAuth, express.json({ limit: '128kb' }), async (
     if (assetId) project.assets = [...(project.assets || []), assetId].slice(-20);
     await project.save();
     logger.info(
-      `[soundbooth/render] seed done ${seconds}s $${costUSD} project=${project._id} user=${req.user.id}`,
+      `[soundbooth/render] seed done ${seconds}s $${costUSD} model=${seedModel.usageModel}${seedPlan.why ? ` (${seedPlan.why})` : ''} project=${project._id} user=${req.user.id}`,
     );
     return res.json({
       ok: true,
@@ -3909,8 +4009,10 @@ router.post('/render', requireJwtAuth, express.json({ limit: '128kb' }), async (
       url: audio.url,
       seconds,
       costUSD: priced(costUSD, priceFactor(req.user)),
-      /* What happened to a clip on the way, said before "Ready" on both screens (the phone reads `note`). */
-      note: clipNotes.length ? clipNotes.join(' ') : null,
+      /* What happened to a clip on the way, said before "Ready" on both screens (the phone reads `note`).
+       * Dec 9 2026: and when the older Seed Audio 1.0 made the take, that is said too. */
+      note: [...clipNotes, seedNote].filter(Boolean).join(' ') || null,
+      model: seedModel.usageModel,
     });
   } catch (error) {
     logger.error('[soundbooth/render] failed:', error);
@@ -4717,7 +4819,7 @@ router.post('/suggest', requireJwtAuth, express.json({ limit: '64kb' }), (req, r
 router.get('/health', requireJwtAuth, async (req, res) => {
   /* Sing it in my voice: null for every account without a voice model, and then nothing below mentions it. */
   const myVoice = await myVoiceOwner(req.user.id);
-  const guide = (MY_VOICE_READY ? withMyVoiceGuide : (g) => g)(withStyleAccess(require('./kadeSoundBoothLink').guideFor(withYueCovers(guidePriced(GUIDE, priceFactor(req.user))), req.user, boothFeatures), req.user), myVoice, process.env, myVoice ? await myVoiceChoices(req.user.id) : []);
+  const guide = (MY_VOICE_READY ? withMyVoiceGuide : (g) => g)(withStyleAccess(require('./kadeSoundBoothLink').guideFor(withYueCovers(guidePriced(seedGuide(GUIDE, priceFactor(req.user)), priceFactor(req.user))), req.user, boothFeatures), req.user), myVoice, process.env, myVoice ? await myVoiceChoices(req.user.id) : []);
   return res.json({
     /* Part 293: per person. The YuE2 cover field carries `link` only with the
      * Family feature pack; everyone else gets `lockedLink`, shown greyed out
@@ -4737,7 +4839,7 @@ router.get('/health', requireJwtAuth, async (req, res) => {
     rack: effectsRackOn(),
     engines: {
       scenema: { configured: !!process.env.BRIDGE_SECRET, queued: true, model: 'tencent/AuK' },
-      seed: { configured: !!process.env.FAL_KEY, queued: false, usdPerMin: priced(SEED_USD_PER_MIN, priceFactor(req.user)) },
+      seed: { configured: !!process.env.FAL_KEY, queued: false, usdPerMin: priced(SEED_USD_PER_MIN, priceFactor(req.user)), model: SEED_MODEL.usageModel },
       stable: { configured: effectsConfigured(), queued: true, model: effectsModel, usdPerRecording: effectsPrice, models: effectsVariants },
       yue2: { configured: yueConfigured(), queued: true, model: 'm-a-p/YuE2-3B', usdPerSong: songCharge.priceFor(req.user).usd },
       lyria: { configured: !!lyriaKey(), queued: false, usdPerSong: priced(LYRIA_USD_PER_SONG, priceFactor(req.user)), model: LYRIA_MODEL },
@@ -4757,5 +4859,7 @@ router.get('/health', requireJwtAuth, async (req, res) => {
 
 module.exports = router;
 module.exports.MOODS = MOODS;
-module.exports._internals = { ACE_READY, ACE_MOUNT, aceOn, aceStylesOn, shapeAukDraft, aukVoiceOff, aukVoiceWarning, editReadback, myVoiceOwner, myVoiceFollowUps, priceFactor, guidePriced, withYueCovers, withStyleAccess, styleAllowed, aceStyleChoice, asksForStyle, SEED_USD_PER_MIN, draftWorkingLines, editPassReasoning, googleKeyAlarm, lyriaKeyName, readbackIsSungWords, projectView, lyriaWirePrompt, MAX_LYRIA_LYRICS_CHARS, cleanLyrics, withLyricsBlock, withInstrumentalLine, LYRIA_INSTRUMENTAL_LINE, MUSIC_GRAMMAR, checkScenema, checkSeed, fitSeed, checkMusic, normalizeLyriaModel, LYRIA_KNOWN, LYRIA_MODEL, MAX_LYRIA_CHARS, LYRIA_USD_PER_SONG, estimateFor, splitScriptAndReadback, wrapSpeak, sayEstimate, sanitizeScenema, sanitizeSeed, suggestEngine, looksLikeDescription, MAX_SCENEMA_CHARS, MAX_SEED_CHARS, GUIDE, MUSIC_GRAMMAR_WRITE, systemPrompt, verseCount };
+module.exports._internals = { ACE_READY, ACE_MOUNT, aceOn, aceStylesOn, shapeAukDraft, aukVoiceOff, aukVoiceWarning, editReadback, myVoiceOwner, myVoiceFollowUps, priceFactor, guidePriced, withYueCovers, withStyleAccess, styleAllowed, aceStyleChoice, asksForStyle, SEED_USD_PER_MIN, draftWorkingLines, editPassReasoning, googleKeyAlarm, lyriaKeyName, readbackIsSungWords, projectView, lyriaWirePrompt, MAX_LYRIA_LYRICS_CHARS, cleanLyrics, withLyricsBlock, withInstrumentalLine, LYRIA_INSTRUMENTAL_LINE, MUSIC_GRAMMAR, checkScenema, checkSeed, fitSeed, checkMusic, normalizeLyriaModel, LYRIA_KNOWN, LYRIA_MODEL, MAX_LYRIA_CHARS, LYRIA_USD_PER_SONG, estimateFor, splitScriptAndReadback, wrapSpeak, sayEstimate, sanitizeScenema, sanitizeSeed, suggestEngine, looksLikeDescription, MAX_SCENEMA_CHARS, MAX_SEED_CHARS, GUIDE, MUSIC_GRAMMAR_WRITE, systemPrompt, verseCount,
+  /* Dec 9 2026: the Seed Audio 1.5 pieces, for kadeSoundBoothSeed15.nodetest.js */
+  SEED_MODEL, SEED_USD_PER_MIN, seedTakePlan, seedPlanNote, seedGuide, seedCostLine, seedGrammar, checkSeed, fitSeed };
 

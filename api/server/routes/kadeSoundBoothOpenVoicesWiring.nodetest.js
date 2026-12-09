@@ -17,7 +17,9 @@ const path = require('node:path');
 
 const ROUTE = fs.readFileSync(path.join(__dirname, 'kadeSoundBooth.js'), 'utf8');
 const LOCAL = ['./kadeSoundBoothSplit', './kadeSoundBoothScreenplay', './kadeSoundBoothPaste', './kadeSoundBoothCarry',
-  './kadeSoundBoothTasks', './kadeSoundBoothErrors', './kadeSoundBoothLimits'];
+  './kadeSoundBoothTasks', './kadeSoundBoothErrors', './kadeSoundBoothLimits',
+  /* Dec 9 2026: the real file that picks the Seed Audio model and its price; the route reads it as it loads. */
+  '../services/kadeSeedAudio'];
 
 /* The route, loaded with fakes. `openVoices` false stands the module in with an empty one; `bridge`
  * answers the open-voices health call (a promise, so a test can hold it). */

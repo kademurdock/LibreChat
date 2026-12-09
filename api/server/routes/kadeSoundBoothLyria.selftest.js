@@ -185,7 +185,8 @@ test('Part 295: everyone but Kade is quoted the platform factor x the real price
     const priced = pure.guidePriced(pure.GUIDE, member);
     assert.match(priced.engines.lyria.cost, /^About 16 cents a song, whatever its length\./);
     assert.equal(pure.GUIDE.engines.lyria.cost, 'About eight cents a song, whatever its length. Usually back in under a minute.', 'the written line and the priced one say the same');
-    assert.match(priced.engines.seed.cost, /^About 38 cents a minute\./);
+    /* Dec 9 2026: Seed Audio 1.5 is $0.15 a minute (1.0 was $0.1875, which read "38 cents" here at a factor of 2). */
+    assert.match(priced.engines.seed.cost, /^About 30 cents a minute\./);
     assert.equal(priced.engines.scenema, pure.GUIDE.engines.scenema);
     assert.equal(pure.guidePriced(pure.GUIDE, 1), pure.GUIDE, 'Kade gets the guide exactly as written');
     assert.equal(JSON.stringify(pure.GUIDE), before);

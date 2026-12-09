@@ -6,6 +6,7 @@ const { logger } = require('@librechat/data-schemas');
 const { logKadeUsage, KadeUsage, priceFactorForUser, refundUsageOnce } = require('~/models/kadeUsage');
 const { logKadeAsset, KadeAsset } = require('~/models/kadeAsset');
 const { userPriceFactor, payerFromReq } = require('~/server/services/kadeRealCost');
+const { SEED_MODELS, seedDefault, seedPlan, seedUrl, seedCost, seedBody, seedGateUSD } = require('~/server/services/kadeSeedAudio');
 
 /**
  * FalAI ("fal_studio") — video + design-image generation via fal.ai.
@@ -29,7 +30,10 @@ const FAL_MODELS = {
   video_standard: 'fal-ai/kling-video/v3/standard/text-to-video',
   video_premium: 'fal-ai/veo3.1/fast',
   video_animate: 'fal-ai/kling-video/v3/standard/image-to-video',
-  audio: 'bytedance/seed-audio-1.0',
+  /* Dec 9 2026: Seed Audio moved to 1.5. The address, price and limits of each take now come
+   * from services/kadeSeedAudio.js (KADE_SEED_AUDIO_MODEL=1.0 goes back), so this line is only
+   * the name of the model the server is set to. */
+  audio: seedDefault().endpoint,
   song_lyria: 'fal-ai/lyria3/pro',
   song_minimax: 'fal-ai/minimax-music/v2.6',
 };
@@ -40,7 +44,8 @@ const QUEUE_ALIAS = {
 };
 
 // Seed Audio 1.0 preset voices (English/Chinese leaning). A reference clip in
-// audio_urls overrides any preset.
+// audio_urls overrides any preset. Dec 9 2026: Seed Audio 1.5 has no preset voices, so a
+// take that picks one of these is still made by 1.0, at 1.0's price (kadeSeedAudio.js).
 const AUDIO_VOICES = [
   'vivi_mixed_en_zh_ja_es_id', 'mindy_en_es_id_pt_zh', 'kian_en_zh', 'cedric_en_zh',
   'sophie_en_zh', 'jean_en_zh', 'magnus_en_zh', 'mabel_en_zh', 'nadia_en_zh',
@@ -71,9 +76,16 @@ class FalAI extends Tool {
      * someone the request does not hold keeps the signed-in person's role price, as before. */
     const f = userPriceFactor(payerFromReq(fields.req, fields.userId) || fields.req?.user?.role);
     const p = (usd) => (usd * f).toFixed(2);
+    /* Dec 9 2026: the audio lines below follow the Seed Audio model the server is set to
+     * (1.5 by default, $0.15 a minute; KADE_SEED_AUDIO_MODEL=1.0 goes back to $0.1875), so a
+     * character is never told a price or a skill the model in use does not have. */
+    const seed = seedDefault();
+    const seedOld = SEED_MODELS['1.0'];
+    const seedCents = Math.round(seed.usdPerMin * 100 * f);
+    const seedTwoMin = Math.round(seed.usdPerMin * 200 * f);
     this.description =
-      'Generate short AI VIDEOS (Kling 3.0 standard / Veo 3.1 Fast premium), ANIMATE still images into video (image-to-video), make best-in-class design IMAGES with legible text (Seedream 4.5), and generate CINEMATIC AUDIO — dialogue, sound effects, music and voice cloning (Seed Audio 1.0) — via fal.ai. ' +
-      `Video costs real money per second (~$${p(0.42)}-${p(1.3)} per clip) and takes 1-4 minutes to render; images cost ~$${p(0.04)} and audio ~$${p(0.19)}/minute, both fast. ` +
+      `Generate short AI VIDEOS (Kling 3.0 standard / Veo 3.1 Fast premium), ANIMATE still images into video (image-to-video), make best-in-class design IMAGES with legible text (Seedream 4.5), and generate CINEMATIC AUDIO — dialogue, sound effects, music and voice cloning (${seed.name}) — via fal.ai. ` +
+      `Video costs real money per second (~$${p(0.42)}-${p(1.3)} per clip) and takes 1-4 minutes to render; images cost ~$${p(0.04)} and audio ~$${p(seed.usdPerMin)}/minute, both fast. ` +
       `Each user has a ~$${+(MONTHLY_CAP_USD * f).toFixed(2)}/month fal budget; the tool enforces it and says so politely if they've hit it.`;
     this.description_for_model =
       this.description +
@@ -82,7 +94,9 @@ class FalAI extends Tool {
       `Before any video, if the user hasn't specified, ask ONCE whether they want sound (recommended here — blind users experience video through audio; standard 5s: ~$${p(0.63)} with sound vs ~$${p(0.42)} silent) and only use premium quality when the user picks it. ` +
       'Always show returned media as markdown: images as ![desc](url), videos as [Watch the video](url), audio as [Play the audio](url). Enhance thin prompts into rich visual descriptions first. ' +
       falNarrationInstructions +
-      "AUDIO (generate_audio, Seed Audio 1.0): cinematic scenes with dialogue + sound effects + music + ambience in one ~2-min pass, plus TTS, voice cloning, and editing existing clips (extend / inpaint / stitch / swap a line). It returns FAST and synchronously with a real audio URL — there is NO request_id and NO check step, so never promise to follow up. Return it as [Play the audio](url) so it plays inline; it is auto-saved to the gallery with a blind-friendly description of what the listener will hear. It costs ~$" + p(0.19) + "/min (about " + Math.round(19 * f) + " cents a minute, " + Math.round(38 * f) + " cents for a full 2 minutes) and rides the same monthly fal budget — mention the cost but there is no need to pre-ask for a normal clip. For voice cloning or editing, pass reference clips in audio_urls (or set use_recent_audio:true for 'my last clip'). English and Chinese only; keep prompts under 2,048 characters. " +
+      (seed.version === '1.0'
+        ? "AUDIO (generate_audio, Seed Audio 1.0): cinematic scenes with dialogue + sound effects + music + ambience in one ~2-min pass, plus TTS, voice cloning, and editing existing clips (extend / inpaint / stitch / swap a line). It returns FAST and synchronously with a real audio URL — there is NO request_id and NO check step, so never promise to follow up. Return it as [Play the audio](url) so it plays inline; it is auto-saved to the gallery with a blind-friendly description of what the listener will hear. It costs ~$" + p(seed.usdPerMin) + "/min (about " + seedCents + " cents a minute, " + seedTwoMin + " cents for a full 2 minutes) and rides the same monthly fal budget — mention the cost but there is no need to pre-ask for a normal clip. For voice cloning or editing, pass reference clips in audio_urls (or set use_recent_audio:true for 'my last clip'). English and Chinese only; keep prompts under 2,048 characters. "
+        : "AUDIO (generate_audio, Seed Audio 1.5): cinematic scenes with dialogue + sound effects + music + ambience in one pass, plus TTS and voice cloning from reference clips. Seed Audio 1.5 PERFORMS LINES: put every spoken or sung line in double quotes after its speaker, and write each line in the language it should be heard in. It returns FAST and synchronously with a real audio URL — there is NO request_id and NO check step, so never promise to follow up. Return it as [Play the audio](url) so it plays inline; it is auto-saved to the gallery with a blind-friendly description of what the listener will hear. It costs ~$" + p(seed.usdPerMin) + "/min (about " + seedCents + " cents a minute, " + seedTwoMin + " cents for 2 minutes) and rides the same monthly fal budget — mention the cost but there is no need to pre-ask for a normal clip. To clone a voice, pass reference clips in audio_urls and name them @Audio1 to @Audio3 in the prompt; 1.5 uses a clip for the voice and the performance, it does not edit the clip. THREE KINDS OF CLIP ARE STILL MADE BY THE OLDER SEED AUDIO 1.0, at ~$" + p(seedOld.usdPerMin) + "/min and about 2 minutes at most, because 1.5 cannot make them: a prompt with NO quoted line (a pure sound effect or an ambience bed, so every effect made with the rules below), a clip with a preset voice, and extending or editing the person's last clip (use_recent_audio:true). The reply says which model made the clip and what it cost; relay that. One clip takes a prompt of up to 2,048 characters. ") +
       /* ── KADE 2026-08-11: WHAT WE LEARNED MAKING ~90 REAL SOUNDS ──────────
        * Her ask was "agents that use seedaudio and informing them," rolled
        * fleet-wide. This lives in the TOOL description rather than in 223
@@ -241,11 +255,12 @@ class FalAI extends Tool {
     return `![${(data.prompt || 'generated image').slice(0, 80).replace(/[[\]]/g, '')}](${img.url})\n\nImage generated with Seedream 4.5 (~$${(await this.userPrice(0.04)).toFixed(2)}). Saved to your gallery at /my-creations.`;
   }
 
-  audioCost(seconds) {
-    // $0.1875 per minute of generated audio (fal's listed price, read Sep 2 2026 —
-    // it was $0.075 when this shipped in July; Part 119.2 found every fal_audio row
-    // under-counting 2.5x), kept to 3 decimals.
-    return Math.round((Number(seconds) / 60) * 0.1875 * 1000) / 1000;
+  audioCost(seconds, model = seedDefault()) {
+    // fal's listed price per minute of generated audio, kept to 3 decimals. Dec 9 2026:
+    // Seed Audio 1.5 is $0.15 and 1.0 is still $0.1875 (it was $0.075 when this shipped in
+    // July; Part 119.2 found every fal_audio row under-counting 2.5x). The price is the one
+    // for the model that made THIS clip, so a take kept on 1.0 is not logged at 1.5's price.
+    return seedCost(seconds, model);
   }
 
   /** Absolutize a site-relative URL and re-sign it if it is a stale S3 link. */
@@ -277,7 +292,7 @@ class FalAI extends Tool {
    * (last 24h) or generated audio as @Audio1 — the "extend/edit my last clip"
    * flow. Brand-new scenes pass nothing and stay reference-free.
    */
-  async resolveAudioRefs(data) {
+  async resolveAudioRefs(data, { wavOrMp3 = false } = {}) {
     let raw = [];
     if (Array.isArray(data.audio_urls)) {
       raw = data.audio_urls.filter(Boolean).map(String);
@@ -285,6 +300,9 @@ class FalAI extends Tool {
       raw = [data.audio_urls.trim()];
     }
     let note = '';
+    /* Dec 9 2026: true when the clip is "my last clip" (use_recent_audio), the extend-or-edit
+     * flow. Seed Audio 1.5 only uses a clip as a voice reference, so that flow stays on 1.0. */
+    let recent = false;
     if (raw.length === 0 && this.userId) {
       const oid = new mongoose.Types.ObjectId(String(this.userId));
       const File = mongoose.models.File;
@@ -329,6 +347,7 @@ class FalAI extends Tool {
               .lean();
             if (up?.filepath) {
               raw = [String(up.filepath)];
+              recent = true;
               note = up.filename
                 ? `Reference @Audio1 = the clip you uploaded ("${String(up.filename).slice(0, 60)}").`
                 : 'Reference @Audio1 = the clip you uploaded.';
@@ -343,6 +362,7 @@ class FalAI extends Tool {
             .lean();
           if (latest?.url) {
             raw = [String(latest.url)];
+            recent = true;
             note = 'Reference @Audio1 = your most recent generated clip.';
           }
         }
@@ -351,9 +371,9 @@ class FalAI extends Tool {
     const urls = [];
     for (const u of raw.slice(0, 3)) {
       const abs = await this.absoluteResign(u);
-      urls.push(await this.trimAudioRefIfLong(abs));
+      urls.push(await this.trimAudioRefIfLong(abs, { wavOrMp3 }));
     }
-    return { urls, note };
+    return { urls, note, recent: recent && urls.length > 0 };
   }
 
   /** file_ids of audio files attached to the CURRENT message (req.body.files). */
@@ -380,7 +400,7 @@ class FalAI extends Tool {
    * re-host on S3, and return the trimmed URL. Fails OPEN (returns the original
    * URL) if ffprobe/ffmpeg or the S3 upload isn't available.
    */
-  async trimAudioRefIfLong(url) {
+  async trimAudioRefIfLong(url, { wavOrMp3 = false } = {}) {
     const fs = require('fs');
     const os = require('os');
     const path = require('path');
@@ -404,9 +424,22 @@ class FalAI extends Tool {
         { encoding: 'utf8', timeout: 15000 },
       );
       const dur = parseFloat(String(probe.stdout || '').trim());
+      /* Dec 9 2026: Seed Audio 1.5 reads reference clips as WAV or MP3 only (1.0 also took
+       * Ogg Opus). For a Seed take (wavOrMp3), a short clip that is plainly something else
+       * (Ogg, FLAC, M4A) now gets the same WAV copy a long clip gets. A file whose kind cannot
+       * be told is left as it is, and a narration reference is never converted here. */
+      let otherFormat = false;
+      if (wavOrMp3) {
+        try {
+          const kind = require('~/server/routes/kadeSoundBoothSeedClips').sniffFormat(Buffer.from(resp.data));
+          otherFormat = !!kind && kind !== 'wav' && kind !== 'mp3';
+        } catch (e) {
+          void e;
+        }
+      }
       /* Oct 2 2026: fal refuses anything over 30.0 s ("Maximum is 30.0 seconds"), so a
        * 30.1 s clip used to pass this check and fail the render. Same margin as the booth. */
-      if (!Number.isFinite(dur) || dur <= 29.5) {
+      if (!Number.isFinite(dur) || (dur <= 29.5 && !otherFormat)) {
         return url;
       }
       tmpOut = `${tmpIn}.wav`;
@@ -431,7 +464,7 @@ class FalAI extends Tool {
         basePath: 'audios',
       });
       if (newUrl) {
-        logger.info(`[FalAI] trimmed reference clip ${dur.toFixed(1)}s -> 29s for Seed Audio`);
+        logger.info(`[FalAI] ${dur > 29.5 ? `trimmed reference clip ${dur.toFixed(1)}s -> 29s` : 'made a WAV copy of a reference clip'} for Seed Audio`);
         return newUrl;
       }
       return url;
@@ -453,9 +486,11 @@ class FalAI extends Tool {
   }
 
   /**
-   * generate_audio — Seed Audio 1.0 (bytedance/seed-audio-1.0), synchronous.
-   * One call covers cinematic scenes, TTS, voice cloning, and audio editing;
-   * the workflow is chosen by the prompt plus which reference clips ride along.
+   * generate_audio — Seed Audio on fal, synchronous. Dec 9 2026: Seed Audio 1.5
+   * (bytedance/seed-audio-1.5/text-to-audio) makes every clip that has a quoted line to
+   * perform; a clip with no quoted line, a preset voice, or "my last clip" to extend or edit
+   * is still made by 1.0 (bytedance/seed-audio-1.0), the only one of the two that can.
+   * services/kadeSeedAudio.js picks, and KADE_SEED_AUDIO_MODEL=1.0 sends everything back.
    */
   /* ── Part 119.9 (Sep 3 2026): Scenema Audio narration via the bridge's job
    * lane (/audio/scenema). The bridge owns the caps, the RunPod submit, the
@@ -552,35 +587,74 @@ class FalAI extends Tool {
   async generateAudio(data) {
     if (!data.prompt) return 'prompt is required for generate_audio.';
     const fullPrompt = String(data.prompt);
-    const { urls: refUrls, note: refNote } = await this.resolveAudioRefs(data);
+    const { urls: refUrls, note: refNote, recent } = await this.resolveAudioRefs(data, { wavOrMp3: true });
     const hasRefsOrImage = refUrls.length > 0 || !!data.image_url;
-    // A prompt over Seed Audio's 2,048-char cap is AUTO-SPLIT into parts and
+    /* Dec 9 2026: which Seed Audio makes this clip (1.5, or 1.0 for what only 1.0 can do). */
+    const plan = this.audioPlan(fullPrompt, data, refUrls, recent);
+    const takeChars = plan.model.takeChars;
+    // A prompt over the 2,048-char cap for one take is AUTO-SPLIT into parts and
     // each is generated, so the caller always gets audio instead of a dead-end
     // error (only when there are no reference clips/image to keep semantics).
-    if (fullPrompt.length > 2048 && !hasRefsOrImage) {
-      return await this.generateAudioParts(fullPrompt, data);
+    // Dec 9 2026: Seed Audio 1.5 itself reads 10,000 characters, but one take here is
+    // still 2,048: a longer take has never been timed against the 180-second wait in
+    // _genOneAudio, and a take that outlives the wait can be billed with nothing to show.
+    if (fullPrompt.length > takeChars && !hasRefsOrImage) {
+      return await this.generateAudioParts(fullPrompt, data, plan);
     }
-    if (fullPrompt.length > 2048) {
+    if (fullPrompt.length > takeChars) {
       return (
-        "That audio prompt is over Seed Audio's 2,048-character limit and can't be auto-split " +
+        "That audio prompt is over the 2,048-character limit for one Seed Audio clip and can't be auto-split " +
         'because it uses reference audio/image. Shorten it to one ~2-minute piece, or drop the references.'
       );
     }
-    const blocked = await this.checkBudget(0.375); // worst case: 2 min at $0.1875/min
+    /* The most this take can cost. It was a flat $0.375 (two minutes of 1.0, all 1.0 can
+     * make). 1.5 can make a longer clip when the prompt asks for one, so the hold follows
+     * what was asked: two minutes as before ($0.30 on 1.5), up to six minutes ($0.90) when
+     * the prompt itself names a longer length. */
+    const blocked = await this.checkBudget(seedGateUSD(fullPrompt, plan.model));
     if (blocked) return blocked;
-    const res = await this._genOneAudio(fullPrompt, data, refUrls);
-    if (!res) return 'Seed Audio returned no clip. Try rewording the prompt.';
+    const res = await this._genOneAudio(fullPrompt, data, refUrls, plan);
+    if (!res) return `${plan.model.name} returned no clip. Try rewording the prompt.`;
     const mmss = `${Math.floor(res.seconds / 60)}:${String(res.seconds % 60).padStart(2, '0')}`;
     const notePrefix = refNote ? `${refNote}\n\n` : '';
     return (
       `${notePrefix}[Play the audio](${res.url})\n\n` +
-      `Seed Audio clip — ${mmss} long (~$${(await this.userPrice(res.costUSD)).toFixed(3)}). It plays right here in the chat, ` +
-      "and it's saved to your gallery at /my-creations."
+      `${plan.model.name} clip — ${mmss} long (~$${(await this.userPrice(res.costUSD)).toFixed(3)}). It plays right here in the chat, ` +
+      "and it's saved to your gallery at /my-creations." +
+      this.audioPlanNote(plan)
     );
   }
 
+  /**
+   * Dec 9 2026: the Seed Audio model for one clip. 1.5, unless the clip is one only 1.0 can
+   * make: a preset voice that would really be sent, no quoted line to perform, or "my last
+   * clip" to extend or edit (1.5 only uses a clip as a voice reference).
+   */
+  audioPlan(promptText, data, refUrls, recent) {
+    const clips = (refUrls && refUrls.length) || 0;
+    const image = !clips && !!data.image_url;
+    const voice = !clips && !image && data.voice && AUDIO_VOICES.includes(data.voice) ? data.voice : null;
+    const plan = seedPlan({ prompt: promptText, voice, clips, image });
+    /* The same switch that keeps the other two on 1.0 keeps this one there. */
+    const keeps = seedPlan({ prompt: '' }).model.version === '1.0';
+    if (recent && clips && plan.model.version !== '1.0' && keeps) return { model: SEED_MODELS['1.0'], why: 'edit' };
+    return plan;
+  }
+
+  /** One plain sentence when a clip was made by the older model, so the price heard is the price paid. */
+  audioPlanNote(plan) {
+    if (plan.model.version !== '1.0' || plan.why === 'switch') return '';
+    const why =
+      plan.why === 'preset'
+        ? 'it uses a preset voice, and Seed Audio 1.5 has none'
+        : plan.why === 'edit'
+          ? 'it works on an existing clip, and Seed Audio 1.5 only uses a clip as a voice reference'
+          : 'the prompt has no quoted line to speak or sing, and Seed Audio 1.5 needs one';
+    return ` (Made with the older Seed Audio 1.0 because ${why}. The cost shown is at 1.0's price.)`;
+  }
+
   /** One Seed Audio generation -> { url, seconds, costUSD } or null. Logs usage + gallery. */
-  async _genOneAudio(promptText, data, refUrls) {
+  async _genOneAudio(promptText, data, refUrls, plan = this.audioPlan(promptText, data, refUrls, false)) {
     /* Part 180.4: the engine's best by default — 48 kHz always, WAV unless
      * the caller asks for 'low' (a 48 kHz MP3) or names a format. Neither
      * changes the price (billed by duration). */
@@ -609,16 +683,20 @@ class FalAI extends Tool {
     } else if (data.voice && AUDIO_VOICES.includes(data.voice)) {
       body.voice = data.voice;
     }
-    const r = await axios.post(`https://fal.run/${FAL_MODELS.audio}`, body, {
+    /* Dec 9 2026: the address is the planned model's. seedBody leaves out what 1.5 does not
+     * have (voice, multilingual) and turns @Audio1 into 1.5's own wording, "reference 1". */
+    const model = plan.model;
+    const r = await axios.post(seedUrl(model), seedBody(model, body), {
       headers: this.headers(),
       timeout: 180000,
     });
     const audio = r.data?.audio;
     if (!audio?.url) return null;
     const seconds = Math.max(1, Math.round(Number(audio.duration) || 0));
-    const costUSD = this.audioCost(seconds);
+    const costUSD = this.audioCost(seconds, model);
     this.logUsage('fal_audio', seconds, 'seconds', costUSD, {
-      model: 'seed-audio-1.0',
+      model: model.usageModel,
+      ...(plan.why ? { keptOn: plan.why } : {}),
       refs: (refUrls && refUrls.length) || 0,
       format: body.output_format,
       sampleRate: body.sample_rate,
@@ -629,7 +707,7 @@ class FalAI extends Tool {
       service: 'fal_audio',
       url: audio.url,
       prompt: promptText,
-      model: 'seed-audio-1.0',
+      model: model.usageModel,
       costUSD,
       metadata: { seconds, refs: (refUrls && refUrls.length) || 0 },
     }).catch(() => {});
@@ -660,12 +738,20 @@ class FalAI extends Tool {
    * MAX_PARTS + a wall-clock deadline), returning all playable links. Parts 2+
    * carry a continuity lead-in so Seed Audio keeps the same voices/mood/bed.
    */
-  async generateAudioParts(fullPrompt, data) {
+  async generateAudioParts(fullPrompt, data, plan = this.audioPlan(fullPrompt, data, [], false)) {
     const MAX_PARTS = 4;
     const chunks = this.splitAudioPrompt(fullPrompt, 1850);
     const wantAll = !!data.long_form;
     const planned = wantAll ? Math.min(chunks.length, MAX_PARTS) : 1;
-    const blocked = await this.checkBudget(0.15 * planned);
+    /* Dec 9 2026: one model for the whole script, so its parts never change voice halfway.
+     * If any part to be made has no quoted line of its own (a long quote cut in two, plain
+     * prose to read), the whole script stays on 1.0, which reads it the way it always did. */
+    if (plan.model.version !== '1.0' && chunks.slice(0, planned).some((c) => seedPlan({ prompt: c }).model.version === '1.0')) {
+      plan = { model: SEED_MODELS['1.0'], why: 'no-words' };
+    }
+    /* This held a flat $0.15 a part, less than a full part ever cost ($0.375 on 1.0). It now
+     * holds two minutes at the planned model's price for each part: $0.30 on 1.5. */
+    const blocked = await this.checkBudget(seedCost(120, plan.model) * planned);
     if (blocked) return blocked;
     const CONT =
       '[Continuation of the same audio piece - keep the same voices, mood, pacing, and background sound bed.] ';
@@ -676,16 +762,16 @@ class FalAI extends Tool {
     let made = 0;
     for (let i = 0; i < planned; i++) {
       if (i > 0 && Date.now() > deadline) break;
-      const chunk = i === 0 ? chunks[i] : (CONT + chunks[i]).slice(0, 2048);
+      const chunk = i === 0 ? chunks[i] : (CONT + chunks[i]).slice(0, plan.model.takeChars);
       let res = null;
       try {
-        res = await this._genOneAudio(chunk, data, []);
+        res = await this._genOneAudio(chunk, data, [], plan);
       } catch (e) {
         logger.warn('[FalAI] audio part failed:', e.message);
       }
       if (!res) {
         if (i === 0) {
-          return 'Seed Audio could not generate the first part. Try rewording the opening of the prompt.';
+          return `${plan.model.name} could not generate the first part. Try rewording the opening of the prompt.`;
         }
         break;
       }
@@ -701,7 +787,7 @@ class FalAI extends Tool {
       // instead of surprising the user with a pile of clips from one script.
       return (
         `${links[0]}\n\n` +
-        `Seed Audio clip - ${totalMM} (~$${(await this.userPrice(totalCost)).toFixed(3)}), saved to your gallery at /my-creations.\n\n` +
+        `${plan.model.name} clip - ${totalMM} (~$${(await this.userPrice(totalCost)).toFixed(3)}), saved to your gallery at /my-creations.${this.audioPlanNote(plan)}\n\n` +
         `Heads up: your script ran longer than one 2-minute clip (about ${chunks.length} parts' worth), so I made just the FIRST part. Want the rest? Say "continue" and I'll pick up from here, or "make the whole thing" and I'll generate every part at once.`
       );
     }
@@ -713,7 +799,7 @@ class FalAI extends Tool {
     return (
       `You asked for the full piece, so I split it into ${made} part${made > 1 ? 's' : ''} and generated ${made > 1 ? 'them all' : 'it'}:\n\n` +
       `${links.join('\n')}\n\n` +
-      `Total ~${totalMM}, about $${(await this.userPrice(totalCost)).toFixed(2)}. All saved to your gallery at /my-creations - play them in order, or ask me to stitch them into one track.${more}`
+      `Total ~${totalMM}, about $${(await this.userPrice(totalCost)).toFixed(2)}. All saved to your gallery at /my-creations - play them in order, or ask me to stitch them into one track.${more}${this.audioPlanNote(plan)}`
     );
   }
 

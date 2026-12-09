@@ -429,7 +429,7 @@ act({
       const program = radio.SLOTS.find((s) => s.key === slotName).program;
       const p = radio.makeBlock(slotName, 'wizard');
       if (!p) return ctx.fail('The Band is already making a block — give it two minutes.');
-      ctx.say(`The Band is writing a new ${program} block now: one small model call, then Seed Audio (about 30 cents for 60–90 seconds; the proxy's voices if Seed refuses or the day's allowance is spent). It lands on the shelf in a minute or two — "radio bank" shows it, "radio" plays it.`);
+      ctx.say(`The Band is writing a new ${program} block now: one small model call, then Seed Audio (${radio.seedBlockCents()} for 60–90 seconds; the proxy's voices if Seed refuses or the day's allowance is spent). It lands on the shelf in a minute or two — "radio bank" shows it, "radio" plays it.`);
       return ctx.ok({ kinds: [...ctx.kinds, 'radio'] });
     }
     let tuned = null;

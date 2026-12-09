@@ -51,7 +51,12 @@ const SEED_CLIP_NEAR_PAUSE_SECONDS = 3;
 const SEED_CLIP_MAX_BYTES = 10 * 1000 * 1000;
 /** Re-encode a little under the limit; fal may count a megabyte either way. */
 const SEED_CLIP_SAFE_BYTES = 9.5 * 1000 * 1000;
-const SEED_FORMATS = new Set(['wav', 'mp3', 'ogg_opus']);
+/* Dec 9 2026: Seed Audio 1.5 reads a clip as WAV or MP3 only (fal's schema: "Each clip: wav
+ * or mp3, 2-30s, up to 15MB; total audio up to 180s"). 1.0 also took Ogg Opus, so an Ogg Opus
+ * clip used to go as it was; it now gets a WAV copy like any other format, which both models
+ * read. The 30-second limit is the same on both, and three clips of 30 seconds are well inside
+ * 1.5's 180 seconds in all. The size limit here stays at 1.0's 10 MB, the smaller of the two. */
+const SEED_FORMATS = new Set(['wav', 'mp3']);
 const SILENCE_FILTER = 'silencedetect=noise=-35dB:d=0.25';
 /**
  * All the clips of one render get this long to be checked. fal then has up to

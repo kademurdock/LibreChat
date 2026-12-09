@@ -17,8 +17,12 @@ const mongoose = require('mongoose');
  * Three engines, one row shape:
  *   - engine 'scenema' : her own RunPod GPU, QUEUED. `jobs[]` carries the
  *                        bridge job ids; state moves queued -> running -> done.
- *   - engine 'seed'    : Seed Audio 1.0 on fal, SYNCHRONOUS. One render, one
+ *   - engine 'seed'    : Seed Audio on fal, SYNCHRONOUS. One render, one
  *                        asset, no job id -- `state` goes straight to 'done'.
+ *                        (Dec 9 2026: Seed Audio 1.5; a take with a preset
+ *                        voice or no spoken line is still made by 1.0. The
+ *                        asset and usage rows name the model that made it;
+ *                        nothing stored here changed shape.)
  *   - engine 'lyria'   : Lyria 3.5 on Google's Gemini API, SYNCHRONOUS. Music,
  *                        not speech. Same shape as 'seed': one render, one
  *                        asset, no job id. Its `options` carry no clips and no

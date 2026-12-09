@@ -43,7 +43,8 @@ test('the plan: long clips are cut, unreadable or oversized ones converted, the 
   assert.deepEqual(clips.seedClipPlan({ seconds: 29.6, bytes: 500000, format: 'mp3' }), { action: 'fit', cut: true, why: ['long'] });
   assert.deepEqual(clips.seedClipPlan({ seconds: 12, bytes: 300000, format: 'm4a' }), { action: 'fit', cut: false, why: ['format'] });
   assert.deepEqual(clips.seedClipPlan({ seconds: 12, bytes: 300000, format: 'ogg' }), { action: 'fit', cut: false, why: ['format'] });
-  assert.deepEqual(clips.seedClipPlan({ seconds: 12, bytes: 300000, format: 'ogg_opus' }), { action: 'keep', cut: false, why: [] });
+  /* Dec 9 2026: Seed Audio 1.5 reads WAV or MP3 only, so Ogg Opus gets a WAV copy too (it used to go as it was). */
+  assert.deepEqual(clips.seedClipPlan({ seconds: 12, bytes: 300000, format: 'ogg_opus' }), { action: 'fit', cut: false, why: ['format'] });
   assert.deepEqual(clips.seedClipPlan({ seconds: 25, bytes: 14400000, format: 'wav' }), { action: 'fit', cut: false, why: ['big'] });
   assert.deepEqual(clips.seedClipPlan({ seconds: 47, bytes: 14400000, format: 'flac' }), { action: 'fit', cut: true, why: ['long', 'big', 'format'] });
   assert.deepEqual(clips.seedClipPlan({ seconds: null, bytes: 300000, format: null }), { action: 'keep', cut: false, why: ['length unknown'] });
@@ -518,7 +519,10 @@ test('the booth: her failed renders replayed, then the same clip of hers going t
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   });
 
-  const script = 'A short line in a quiet room.\nNarrator (warm, unhurried): @Audio1 says hello.';
+  /* Dec 9 2026: the line is in quotes now, the shape Seed Audio 1.5 performs, so these renders go to 1.5.
+   * (The old fixture had no quoted line; a script like that is still made by Seed Audio 1.0, and its
+   * answer carries a sentence saying so, which is not what the clip cases below are about.) */
+  const script = '[Setting: a quiet room]\nNarrator (warm, unhurried, the actor is @Audio1) says: "Hello there, and welcome."';
   const herClipKey = `audios/${USER}/soundbooth-ref-muq.mp3`;
   world.objects.set(herClipKey, await tone(33, { gaps: true }));
   world.registry.set(USER + '|' + identity(signed(herClipKey)), 32.6);
@@ -547,6 +551,12 @@ test('the booth: her failed renders replayed, then the same clip of hers going t
     const sent = world.fal.at(-1).body.audio_urls;
     assert.equal(sent.length, 1);
     assert.equal(keyOf(sent[0]), `audios/${USER}/soundbooth-ref-muq-seed.wav`);
+    /* Dec 9 2026: the take went to Seed Audio 1.5, with @Audio1 in its own wording and no 1.0-only field. */
+    assert.equal(world.fal.at(-1).url, 'https://fal.run/bytedance/seed-audio-1.5/text-to-audio');
+    assert.match(world.fal.at(-1).body.prompt, /the actor is reference 1\) says: "Hello there, and welcome\."$/);
+    assert.equal('voice' in world.fal.at(-1).body, false);
+    assert.equal('multilingual' in world.fal.at(-1).body, false);
+    assert.equal(r.data.model, 'seed-audio-1.5');
     copyUrl = sent[0];
     const copySeconds = await durationOf(world.objects.get(keyOf(sent[0])));
     assert.ok(copySeconds >= 20 && copySeconds <= 29.5, `the copy is ${copySeconds}s`);

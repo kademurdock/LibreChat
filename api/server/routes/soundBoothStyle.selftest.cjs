@@ -637,7 +637,8 @@ function loadBooth(state) {
       return { ...require(path.join(__dirname, '..', 'utils', 'kadeSongAudience.js')), songAudience: async () => 'explicit' };
     }
     if (['express', 'axios', 'crypto', 'mongoose'].includes(name)) return require(name);
-    if (['./kadeSoundBoothLink', './kadeSoundBoothPaste', './kadeSoundBoothScreenplay', './kadeSoundBoothSplit', './kadeSoundBoothCarry', './kadeSoundBoothStitch'].includes(name)) {
+    /* Dec 9 2026: '../services/kadeSeedAudio' is the real file that picks the Seed Audio model and its price. */
+    if (['./kadeSoundBoothLink', './kadeSoundBoothPaste', './kadeSoundBoothScreenplay', './kadeSoundBoothSplit', './kadeSoundBoothCarry', './kadeSoundBoothStitch', '../services/kadeSeedAudio'].includes(name)) {
       return require(path.join(__dirname, name));
     }
     if (name === '~/models/kadeSoundBoothProject' && state.projects) {

@@ -15,8 +15,12 @@
  *
  *   write   — one small model call through the reframe (the same door the
  *             resident conversations use); the script comes back as JSON.
- *   perform — Seed Audio 1.0 on fal renders voices, room tone and effects in
- *             ONE pass (her note); if Seed refuses or the day's allowance is
+ *   perform — Seed Audio on fal renders voices, room tone and effects in
+ *             ONE pass (her note). Dec 9 2026: that is Seed Audio 1.5 now,
+ *             $0.15 a minute where 1.0 was $0.1875; a radio block is all
+ *             quoted lines, which is what 1.5 performs. The model, price and
+ *             switch back live in services/kadeSeedAudio.js
+ *             (KADE_SEED_AUDIO_MODEL=1.0). If Seed refuses or the day's allowance is
  *             spent, the inworld proxy's multi-voice scene lane performs it
  *             with a fixed cast, which costs a fraction of a cent.
  *   keep    — the recording is copied into the private Backblaze bucket next
@@ -30,7 +34,7 @@
  * default engine is `library`: the Band plays from a SHELF of recorded
  * blocks, one per slot chosen by the day so it rotates, and NOTHING is
  * rendered on its own. A new recording is made only when a wizard says
- * `radio make <slot>` (about 30 cents on Seed, stated back before it runs)
+ * `radio make <slot>` (about 15 to 23 cents on Seed Audio 1.5, stated back before it runs)
  * or when REVERIE_RADIO_ENGINE is set to `seed` / `inworld`, which restores
  * the once-per-slot-per-day writer under the daily allowance
  * (REVERIE_RADIO_DAILY_USD, default 1.25; REVERIE_RADIO_DAILY_CAP, default
@@ -46,6 +50,7 @@ const { MooRoom, MooChar, MooDistrict, logger, worldClock, pick } = require('./c
 const { MooRumor, MooBoard } = require('~/models/kadeMooLife');
 const { MooRadio } = require('~/models/kadeMooRadio');
 const { speechProxyHeaders } = require('~/server/services/kadeSpeechAuth');
+const seedAudio = require('~/server/services/kadeSeedAudio');
 const reverie = require('../reverie');
 
 const ENABLED = () => process.env.REVERIE_RADIO !== '0';
@@ -57,8 +62,18 @@ const ENGINE = () => {
 const AUTO_WRITES = () => ENGINE() !== 'library';
 const DAILY_USD = () => Number(process.env.REVERIE_RADIO_DAILY_USD || 1.25);
 const DAILY_CAP = () => Number(process.env.REVERIE_RADIO_DAILY_CAP || 5);
-const SEED_USD_PER_MIN = 0.1875; // fal's listed price, same constant the Sound Booth carries
-const SEED_MAX_CHARS = 2048; // Seed Audio's hard cap per clip
+/* Dec 9 2026: the price is no longer typed here. It was 0.1875 (Seed Audio 1.0); the block is
+ * now charged at the price of the model that made it, 0.15 a minute on Seed Audio 1.5
+ * (services/kadeSeedAudio.js, the same file the Sound Booth and the chat tool ask). */
+/* What one take is sent. Seed Audio 1.5 would read 10,000 characters, but a block is still cut
+ * to 2,048: a longer take has never been timed against the 180-second wait below, and the
+ * 30-cent allowance check in makeBlock is sized for a block this long. */
+const SEED_MAX_CHARS = seedAudio.SEED_TAKE_CHARS;
+/** What "radio make" says a new block costs: 60 to 90 seconds at the price of the model in use. */
+const seedBlockCents = () => {
+  const usd = seedAudio.seedDefault().usdPerMin;
+  return `about ${Math.round(usd * 100)} to ${Math.round(usd * 150)} cents`;
+};
 const INWORLD_USD_PER_CHAR = 5 / 1e6; // Inworld TTS list price, an estimate for the ledger
 const BUDGET_ID = 'reverie_radio_budget_180';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -236,7 +251,8 @@ function sameName(a, b) {
 }
 
 /* ── THE PERFORMANCES ─────────────────────────────────────────────────── */
-/** Seed Audio's script shape, trimmed to its 2048-character cap from the end. */
+/** Seed Audio's script shape, trimmed to the 2048-character take from the end. Every line is
+ *  `Name (traits) says, manner: "words"`, the quoted-line shape Seed Audio 1.5 performs. */
 function seedScript(script) {
   const head = [`[Setting: a small radio studio in a 2040s city, one microphone close and warm, ${script.setting || 'a low hum of the board, a coffee cup set down now and then'}]`];
   const tail = script.outro ? [`[${script.outro}]`] : [];
@@ -269,16 +285,20 @@ async function performSeed(script) {
   const { text, linesUsed } = seedScript(script);
   /* Part 180.4: 48 kHz (the engine's best rate); MP3 because the block
    * streams to phones from the bucket and a two-minute WAV is eleven MB. */
-  const r = await axios.post('https://fal.run/bytedance/seed-audio-1.0', { prompt: text, output_format: 'mp3', sample_rate: 48000 }, {
+  /* Dec 9 2026: Seed Audio 1.5 (services/kadeSeedAudio.js picks; a block is all quoted lines,
+   * so it goes to 1.5 unless KADE_SEED_AUDIO_MODEL=1.0). The request and the answer have the
+   * same shape on both models; the price is the one for the model that made the block. */
+  const { model } = seedAudio.seedPlan({ prompt: text });
+  const r = await axios.post(seedAudio.seedUrl(model), seedAudio.seedBody(model, { prompt: text, output_format: 'mp3', sample_rate: 48000 }), {
     headers: { Authorization: `Key ${falKey}`, 'Content-Type': 'application/json' },
     timeout: 180000,
   });
   const audio = r.data?.audio;
   if (!audio?.url) throw new Error('Seed Audio returned no clip');
   const seconds = Math.max(1, Math.round(Number(audio.duration) || 0));
-  const costUSD = Math.round((seconds / 60) * SEED_USD_PER_MIN * 1000) / 1000;
+  const costUSD = seedAudio.seedCost(seconds, model);
   const file = await axios.get(audio.url, { responseType: 'arraybuffer', timeout: 60000, headers: { 'User-Agent': UA } });
-  return { engine: 'seed', buffer: Buffer.from(file.data), mime: 'audio/mpeg', ext: 'mp3', seconds, costUSD, sourceUrl: audio.url, script: text, linesUsed };
+  return { engine: 'seed', model: model.usageModel, buffer: Buffer.from(file.data), mime: 'audio/mpeg', ext: 'mp3', seconds, costUSD, sourceUrl: audio.url, script: text, linesUsed };
 }
 
 async function performInworld(script, slot) {
@@ -397,6 +417,9 @@ function makeBlock(slotName, reason = 'tick') {
       await MooRadio.updateOne({ slotKey: key }, { $set: { title: script.title, script, transcript: script.lines.map((l) => ({ speaker: l.speaker, text: l.text })), state: 'performing' } });
       let perf = null;
       let firstError = null;
+      /* Held against the day's allowance before Seed runs. Sized on Seed Audio 1.0 (90 seconds
+       * was 28 cents); on 1.5 the same block is about 23. Kept at 30 on purpose (Dec 9 2026):
+       * 1.5 can run longer than 1.0 could, and this check should not get looser with it. */
       const estimate = 0.3;
       if (ENGINE() !== 'inworld' && seedAllowed(props, estimate)) {
         try { perf = await performSeed(script); } catch (e) { firstError = e; logger.warn(`[radio] Seed Audio failed for ${key}: ${e?.response?.data?.detail || e.message}`); }
@@ -417,7 +440,7 @@ function makeBlock(slotName, reason = 'tick') {
       await MooDistrict.updateOne({ districtId: BUDGET_ID }, { $inc: { 'props.spentUSD': perf.costUSD, 'props.renders': 1 } });
       try {
         const { logKadeUsage } = require('~/models/kadeUsage');
-        logKadeUsage({ userId: null, service: perf.engine === 'seed' ? 'fal_audio' : 'inworld_tts', quantity: perf.seconds, unit: 'seconds', costUSD: perf.costUSD, metadata: { via: 'reverie-radio', slot: key, engine: perf.engine } }).catch(() => {});
+        logKadeUsage({ userId: null, service: perf.engine === 'seed' ? 'fal_audio' : 'inworld_tts', quantity: perf.seconds, unit: 'seconds', costUSD: perf.costUSD, metadata: { via: 'reverie-radio', slot: key, engine: perf.engine, ...(perf.model ? { model: perf.model } : {}) } }).catch(() => {});
       } catch (_) { /* the ledger is never load-bearing */ }
       logger.info(`[radio] on the air: ${slot.program} "${script.title}" ${perf.seconds}s via ${perf.engine} $${perf.costUSD} (${key})`);
       await announce(key, slot, script, perf);
@@ -483,4 +506,4 @@ async function bankStatus() {
   return { total: rows.length, bySlot, spentUSD: Math.round(spent * 1000) / 1000, today: { spentUSD: props.spentUSD, renders: props.renders }, engine: ENGINE(), making: !!_inflight };
 }
 
-module.exports = { HOSTS, SLOTS, RADIO_ROOMS, slotFor, slotKey, shiftDay, dayIndex, writerPrompt, parseScript, seedScript, sceneScript, seedAllowed, ingredients, writeScript, ensureCurrent, makeBlock, current, tuneIn, bankStatus, ENABLED, ENGINE, AUTO_WRITES };
+module.exports = { HOSTS, SLOTS, RADIO_ROOMS, slotFor, slotKey, shiftDay, dayIndex, writerPrompt, parseScript, seedScript, seedBlockCents, performSeed, sceneScript, seedAllowed, ingredients, writeScript, ensureCurrent, makeBlock, current, tuneIn, bankStatus, ENABLED, ENGINE, AUTO_WRITES };
